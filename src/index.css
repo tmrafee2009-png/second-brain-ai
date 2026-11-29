@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #f6f2e9;
+  --paper-elevated: #fcfaf5;
+  --paper-muted: #ece6d9;
+  --ink: #1c1b18;
+  --ink-soft: #545047;
+  --ink-faint: #847e72;
+  --border-warm: #dcd4c4;
+  --emerald: #14533c;
+  --emerald-soft: #e6f0eb;
+  --vermilion: #b8432e;
+  --vermilion-soft: #f8e9e6;
+  --ochre: #b07a22;
+  --ochre-soft: #f6eedc;
+}
+
+@layer base {
+  body {
+    font-family: "Hind Siliguri", -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--paper);
+    color: var(--ink);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+}
+
+.font-display {
+  font-family: "Fraunces", "Tiro Bangla", Georgia, serif;
+}
+
+.font-bangla-serif {
+  font-family: "Tiro Bangla", "Hind Siliguri", serif;
+}
+
+.font-mono-tech {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Subtle dot-grid paper surface */
+.paper-grid {
+  background-image: radial-gradient(rgba(28, 27, 24, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Subtle ruled exam sheet lines */
+.exam-sheet-border {
+  box-shadow:
+    0 1px 0 rgba(28, 27, 24, 0.04),
+    0 12px 32px -12px rgba(28, 27, 24, 0.08);
+}
+
+/* Tactile stamp rotation for exam grades */
+.grade-stamp {
+  transform: rotate(-4deg);
+  border: 2.5px solid var(--vermilion);
+  box-shadow: inset 0 0 0 2px rgba(184, 67, 46, 0.18);
+}
+
+/* Entrance choreography */
+@keyframes riseIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-rise {
+  animation: riseIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.stagger-1 {
+  animation-delay: 40ms;
+}
+.stagger-2 {
+  animation-delay: 90ms;
+}
+.stagger-3 {
+  animation-delay: 140ms;
+}
+.stagger-4 {
+  animation-delay: 190ms;
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cfc6b5;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b5aa96;
+}

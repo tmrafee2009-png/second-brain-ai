@@ -1,0 +1,32 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[dev]
+  command = "npm run dev"
+  targetPort = 5173
+
+[[redirects]]
+  from = "/vault"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/exams"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/exams/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/tutor"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/flashcards"
+  to = "/index.html"
+  status = 200
