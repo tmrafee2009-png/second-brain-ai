@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { NoteItem, SubjectWithStats } from "../types";
+import type { NoteItem, NoteSourceType, SubjectWithStats } from "../types";
 import { api } from "../api";
 import { formatShortDateBn, toBnDigits } from "../utils/format";
 import { RichText } from "./RichText";
@@ -55,7 +55,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [formContent, setFormContent] = useState("");
   const [formKeyPoints, setFormKeyPoints] = useState("");
   const [formTags, setFormTags] = useState("");
-  const [formSourceType, setFormSourceType] = useState<"text" | "image" | "mistake_review">("text");
+  const [formSourceType, setFormSourceType] = useState<NoteSourceType>("text");
   const [saving, setSaving] = useState(false);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

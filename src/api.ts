@@ -5,6 +5,7 @@ import type {
   ExamQuestionItem,
   FlashcardItem,
   NoteItem,
+  NoteSourceType,
   StudySettings,
 } from "./types";
 
@@ -126,7 +127,7 @@ export const api = {
     content: string;
     keyPoints?: string[];
     tags?: string[];
-    sourceType?: "text" | "image" | "mistake_review";
+    sourceType?: NoteSourceType;
     isPinned?: boolean;
   }) =>
     jsonFetch<NoteItem>("/api/notes", {
