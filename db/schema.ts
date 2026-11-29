@@ -7,6 +7,7 @@ import {
   boolean,
   real,
   jsonb,
+  index,
 } from "drizzle-orm/pg-core";
 
 export interface CqPart {
@@ -44,11 +45,29 @@ export const notes = pgTable("notes", {
   content: text("content").notNull(),
   keyPoints: jsonb("key_points").$type<string[]>().notNull().default([]),
   tags: jsonb("tags").$type<string[]>().notNull().default([]),
-  sourceType: text("source_type").notNull().default("text"), // "text" | "image" | "mistake_review"
+  sourceType: text("source_type").notNull().default("text"), // "text" | "image" | "pdf" | "files" | "mistake_review"
   isPinned: boolean("is_pinned").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+export const noteAttachments = pgTable(
+  "note_attachments",
+  {
+    id: serial("id").primaryKey(),
+    noteId: integer("note_id")
+      .notNull()
+      .references(() => notes.id, { onDelete: "cascade" }),
+    blobKey: text("blob_key").notNull().unique(),
+    fileName: text("file_name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    fileType: text("file_type").notNull(), // "image" | "pdf"
+    fileSize: integer("file_size").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [index("note_attachments_note_id_idx").on(table.noteId)]
+);
 
 export const exams = pgTable("exams", {
   id: serial("id").primaryKey(),

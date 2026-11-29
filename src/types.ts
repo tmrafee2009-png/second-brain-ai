@@ -23,6 +23,20 @@ export interface SubjectWithStats {
   avgPercent: number | null;
 }
 
+export interface NoteAttachment {
+  id: number;
+  noteId: number;
+  fileName: string;
+  mimeType: string;
+  fileType: "image" | "pdf";
+  fileSize: number;
+  sortOrder: number;
+  createdAt: string;
+  url: string;
+}
+
+export type NoteSourceType = "text" | "image" | "pdf" | "files" | "mistake_review";
+
 export interface NoteItem {
   id: number;
   subjectId: number;
@@ -31,10 +45,11 @@ export interface NoteItem {
   content: string;
   keyPoints: string[];
   tags: string[];
-  sourceType: "text" | "image" | "mistake_review";
+  sourceType: NoteSourceType;
   isPinned: boolean;
   createdAt: string;
   updatedAt: string;
+  attachments?: NoteAttachment[];
 }
 
 export interface CqPart {

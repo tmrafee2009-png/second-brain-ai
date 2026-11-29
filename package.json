@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@google/genai": "^1.28.0",
+    "@netlify/blobs": "^11.1.12",
     "@netlify/database": "^1.0.0",
     "@netlify/server": "latest",
     "drizzle-orm": "beta",

@@ -299,46 +299,68 @@ Return ONLY valid JSON:
   };
 }
 
-export async function extractNoteFromImageWithAI(params: {
+export interface FileExtractionInput {
   base64Data: string;
   mimeType: string;
-  subjectName: string;
-}): Promise<{
+  fileName: string;
+}
+
+export interface ExtractedNoteResult {
   title: string;
   chapter: string;
   content: string;
   keyPoints: string[];
   tags: string[];
-}> {
-  const prompt = `You are helping Rafee, a Bangladesh HSC 2027 Science (Bangla Version) student, digitize a photo of his study notebook, textbook, or formula sheet into his Second Brain.
-Subject context: ${params.subjectName}
+}
 
-Extract ALL text, definitions, equations, chemical formulas, biological terms, and diagrams described in this image accurately in Bangla (keep standard math/science symbols & English scientific terms as written).
-Organize the extracted info cleanly into structured study notes.
+async function extractBatchWithAI(params: {
+  files: FileExtractionInput[];
+  subjectName: string;
+  batchLabel?: string;
+}): Promise<ExtractedNoteResult> {
+  const fileListDesc = params.files
+    .map((f, i) => `${i + 1}. ${f.fileName} (${f.mimeType})`)
+    .join("\n");
+
+  const prompt = `You are helping Rafee, a Bangladesh HSC 2027 Science (Bangla Version) student, digitize ${params.files.length} uploaded study file(s) (photos of notebooks/textbooks/whiteboards and/or PDF documents) into his Second Brain.
+Subject context: ${params.subjectName}
+${params.batchLabel ? `Batch: ${params.batchLabel}` : ""}
+Uploaded files in order:
+${fileListDesc}
+
+Extract ALL text, definitions, equations, chemical formulas, biological terms, tables, and diagrams described across ALL provided images and PDFs accurately in Bangla (keep standard math/science symbols & English scientific terms as written).
+Combine and organize the extracted information cleanly into one cohesive, exam-ready structured study note preserving page/document flow.
 
 Return ONLY valid JSON:
 {
-  "title": "Concise Bangla note title",
-  "chapter": "Detected chapter name in Bangla (or 'সাধারণ নোট')",
-  "content": "Complete, cleanly formatted study note content with numbered sections and formulas",
-  "keyPoints": ["3 to 5 bullet takeaways in Bangla"],
-  "tags": ["2 to 4 short Bangla tags like সূত্র, সংজ্ঞা, বোর্ড গুরুত্বপূর্ণ, গাণিতিক সমস্যা"]
+  "title": "Concise Bangla note title covering these files",
+  "chapter": "Detected chapter name in Bangla (or 'সাধারণ অধ্যায়')",
+  "content": "Complete, cleanly formatted study note content with numbered sections, headings, and formulas",
+  "keyPoints": ["4 to 6 high-yield bullet takeaways in Bangla"],
+  "tags": ["2 to 5 short Bangla tags like সূত্র, সংজ্ঞা, বোর্ড গুরুত্বপূর্ণ, PDF নোট, গাণিতিক সমস্যা"]
 }`;
+
+  const parts: Array<
+    | { inlineData: { data: string; mimeType: string } }
+    | { text: string }
+  > = [];
+
+  for (const file of params.files) {
+    parts.push({
+      inlineData: {
+        data: file.base64Data,
+        mimeType: file.mimeType,
+      },
+    });
+  }
+  parts.push({ text: prompt });
 
   const response = await ai.models.generateContent({
     model: AI_MODEL,
     contents: [
       {
         role: "user",
-        parts: [
-          {
-            inlineData: {
-              data: params.base64Data,
-              mimeType: params.mimeType,
-            },
-          },
-          { text: prompt },
-        ],
+        parts,
       },
     ],
     config: {
@@ -347,21 +369,117 @@ Return ONLY valid JSON:
     },
   });
 
-  const parsed = parseJsonSafe<{
-    title: string;
-    chapter: string;
-    content: string;
-    keyPoints: string[];
-    tags: string[];
-  }>(response.text ?? "{}");
+  const parsed = parseJsonSafe<ExtractedNoteResult>(response.text ?? "{}");
+
+  const hasPdf = params.files.some((f) => f.mimeType === "application/pdf");
+  const defaultTag = hasPdf ? "PDF নোট" : "ছবি থেকে নোট";
 
   return {
-    title: parsed.title || "স্ক্যান করা নোট",
+    title: parsed.title || (hasPdf ? "PDF স্টাডি নোট" : "স্ক্যান করা নোট"),
     chapter: parsed.chapter || "সাধারণ অধ্যায়",
     content: parsed.content || "",
-    keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints.slice(0, 6) : [],
-    tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 5) : ["ছবি থেকে নোট"],
+    keyPoints: Array.isArray(parsed.keyPoints)
+      ? parsed.keyPoints.map(String).filter(Boolean).slice(0, 6)
+      : [],
+    tags: Array.isArray(parsed.tags) && parsed.tags.length > 0
+      ? parsed.tags.map(String).filter(Boolean).slice(0, 5)
+      : [defaultTag],
   };
+}
+
+export async function extractNoteFromFilesWithAI(params: {
+  files: FileExtractionInput[];
+  subjectName: string;
+  onProgress?: (message: string) => void;
+}): Promise<ExtractedNoteResult> {
+  const { files, subjectName, onProgress } = params;
+  if (files.length === 0) {
+    throw new Error("কোনো ফাইল পাওয়া যায়নি।");
+  }
+
+  // Group into batches of up to 4 files and ~12MB of base64 payload (~9MB binary) per request
+  const MAX_BATCH_FILES = 4;
+  const MAX_BATCH_B64_BYTES = 16 * 1024 * 1024;
+  const batches: FileExtractionInput[][] = [];
+  let current: FileExtractionInput[] = [];
+  let currentBytes = 0;
+
+  for (const file of files) {
+    const b64Len = file.base64Data.length;
+    if (
+      current.length > 0 &&
+      (current.length >= MAX_BATCH_FILES || currentBytes + b64Len > MAX_BATCH_B64_BYTES)
+    ) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(file);
+    currentBytes += b64Len;
+  }
+  if (current.length > 0) batches.push(current);
+
+  if (batches.length === 1) {
+    onProgress?.(
+      files.length === 1
+        ? `"${files[0].fileName}" থেকে লেখা ও সূত্র পড়া হচ্ছে...`
+        : `${files.length}টি ফাইল (PDF/ছবি) একসাথে বিশ্লেষণ করে নোট তৈরি হচ্ছে...`
+    );
+    return extractBatchWithAI({ files: batches[0], subjectName });
+  }
+
+  const results: ExtractedNoteResult[] = [];
+  for (let i = 0; i < batches.length; i++) {
+    onProgress?.(
+      `ধাপ ${i + 1}/${batches.length}: ${batches[i].length}টি ফাইল বিশ্লেষণ হচ্ছে...`
+    );
+    const res = await extractBatchWithAI({
+      files: batches[i],
+      subjectName,
+      batchLabel: `Part ${i + 1} of ${batches.length}`,
+    });
+    results.push(res);
+  }
+
+  const mergedKeyPoints = Array.from(
+    new Set(results.flatMap((r) => r.keyPoints))
+  ).slice(0, 8);
+  const mergedTags = Array.from(
+    new Set(results.flatMap((r) => r.tags))
+  ).slice(0, 6);
+  const mergedContent = results
+    .map((r, idx) =>
+      results.length > 1
+        ? `### অংশ ${idx + 1}: ${r.title}\n\n${r.content}`
+        : r.content
+    )
+    .filter(Boolean)
+    .join("\n\n---\n\n");
+
+  return {
+    title: results[0]?.title || "সংযুক্ত ফাইল নোট",
+    chapter: results[0]?.chapter || "সাধারণ অধ্যায়",
+    content: mergedContent,
+    keyPoints: mergedKeyPoints,
+    tags: mergedTags,
+  };
+}
+
+export async function extractNoteFromImageWithAI(params: {
+  base64Data: string;
+  mimeType: string;
+  subjectName: string;
+}): Promise<ExtractedNoteResult> {
+  return extractNoteFromFilesWithAI({
+    files: [
+      {
+        base64Data: params.base64Data,
+        mimeType: params.mimeType,
+        fileName: "scanned-image",
+      },
+    ],
+    subjectName: params.subjectName,
+  });
 }
 
 export async function polishNoteWithAI(params: {
