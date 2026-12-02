@@ -126,7 +126,7 @@ export const api = {
     content: string;
     keyPoints?: string[];
     tags?: string[];
-    sourceType?: "text" | "image" | "mistake_review";
+    sourceType?: "text" | "image" | "pdf" | "mistake_review";
     isPinned?: boolean;
   }) =>
     jsonFetch<NoteItem>("/api/notes", {
@@ -142,6 +142,21 @@ export const api = {
 
   deleteNote: (id: number) =>
     jsonFetch<{ ok: boolean }>(`/api/notes/${id}`, { method: "DELETE" }),
+
+  extractNoteFromFiles: (
+    payload: {
+      files: Array<{ base64Data: string; mimeType: string; fileName?: string }>;
+      subjectName: string;
+    },
+    onStatus?: (msg: string) => void
+  ) =>
+    consumeSSE<{
+      title: string;
+      chapter: string;
+      content: string;
+      keyPoints: string[];
+      tags: string[];
+    }>("/api/notes/extract-files", payload, { onStatus }),
 
   extractNoteFromImage: (
     payload: { base64Data: string; mimeType: string; subjectName: string },

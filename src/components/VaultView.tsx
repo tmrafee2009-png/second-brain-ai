@@ -4,6 +4,7 @@ import {
   Camera,
   ClipboardCheck,
   Edit3,
+  FileText,
   Layers,
   Loader2,
   Pin,
@@ -12,12 +13,28 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import type { NoteItem, SubjectWithStats } from "../types";
 import { api } from "../api";
 import { formatShortDateBn, toBnDigits } from "../utils/format";
+import {
+  MAX_IMAGE_INPUT_BYTES,
+  MAX_PDF_BYTES,
+  buildUploadBatches,
+  formatFileSizeBn,
+  getFileKind,
+  prepareFileForUpload,
+} from "../utils/fileUpload";
 import { RichText } from "./RichText";
+
+interface QueuedUploadFile {
+  id: string;
+  file: File;
+  kind: "image" | "pdf";
+  previewUrl?: string;
+}
 
 interface VaultViewProps {
   subjects: SubjectWithStats[];
@@ -55,12 +72,26 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [formContent, setFormContent] = useState("");
   const [formKeyPoints, setFormKeyPoints] = useState("");
   const [formTags, setFormTags] = useState("");
-  const [formSourceType, setFormSourceType] = useState<"text" | "image" | "mistake_review">("text");
+  const [formSourceType, setFormSourceType] = useState<
+    "text" | "image" | "pdf" | "mistake_review"
+  >("text");
+  const [queuedFiles, setQueuedFiles] = useState<QueuedUploadFile[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
   const [saving, setSaving] = useState(false);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [generatingCards, setGeneratingCards] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const queuedFilesRef = useRef<QueuedUploadFile[]>([]);
+  queuedFilesRef.current = queuedFiles;
+
+  useEffect(() => {
+    return () => {
+      for (const q of queuedFilesRef.current) {
+        if (q.previewUrl) URL.revokeObjectURL(q.previewUrl);
+      }
+    };
+  }, []);
 
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
 
@@ -101,7 +132,23 @@ export const VaultView: React.FC<VaultViewProps> = ({
     return () => clearTimeout(t);
   }, [search]);
 
+  function clearQueuedFiles() {
+    setQueuedFiles((prev) => {
+      for (const item of prev) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      return [];
+    });
+  }
+
+  function closeModal() {
+    clearQueuedFiles();
+    setIsDragging(false);
+    setModalOpen(false);
+  }
+
   function openNewModal(defaultSubject?: number) {
+    clearQueuedFiles();
     setEditingNote(null);
     setFormSubjectId(
       defaultSubject ??
@@ -119,6 +166,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   }
 
   function openEditModal(note: NoteItem) {
+    clearQueuedFiles();
     setEditingNote(note);
     setFormSubjectId(note.subjectId);
     setFormChapter(note.chapter);
@@ -171,7 +219,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           sourceType: formSourceType,
         });
       }
-      setModalOpen(false);
+      closeModal();
       await loadNotes();
       setActiveNote(saved);
       await onRefreshBootstrap();
@@ -182,50 +230,165 @@ export const VaultView: React.FC<VaultViewProps> = ({
     }
   }
 
-  async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 6 * 1024 * 1024) {
-      setErrorMsg("ছবির সাইজ ৬ MB-এর কম হতে হবে।");
-      return;
-    }
-    setErrorMsg(null);
-    setAiStatus("ছবি আপলোড হচ্ছে...");
+  function enqueueFiles(incoming: FileList | File[]) {
+    const list = Array.from(incoming);
+    if (list.length === 0) return;
 
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const base64Data = String(reader.result ?? "");
-        const sub = subjectMap.get(formSubjectId);
-        const extracted = await api.extractNoteFromImage(
-          {
-            base64Data,
-            mimeType: file.type || "image/jpeg",
-            subjectName: sub?.nameBn ?? "HSC বিজ্ঞান",
-          },
-          (msg) => setAiStatus(msg)
-        );
-        if (extracted.title) setFormTitle(extracted.title);
-        if (extracted.chapter) setFormChapter(extracted.chapter);
-        if (extracted.content) setFormContent(extracted.content);
-        if (extracted.keyPoints?.length) {
-          setFormKeyPoints(extracted.keyPoints.join("\n"));
-        }
-        if (extracted.tags?.length) {
-          setFormTags(extracted.tags.join(", "));
-        }
-        setFormSourceType("image");
-        setAiStatus(null);
-      } catch (err) {
-        setAiStatus(null);
-        setErrorMsg(
-          err instanceof Error ? err.message : "ছবি থেকে নোট পড়তে সমস্যা হয়েছে।"
-        );
-      } finally {
-        if (fileInputRef.current) fileInputRef.current.value = "";
+    const errors: string[] = [];
+    const additions: QueuedUploadFile[] = [];
+
+    for (const file of list) {
+      const kind = getFileKind(file);
+      if (!kind) {
+        errors.push(`"${file.name}" সমর্থিত নয় (শুধু ছবি বা PDF)।`);
+        continue;
       }
-    };
-    reader.readAsDataURL(file);
+      if (kind === "pdf" && file.size > MAX_PDF_BYTES) {
+        errors.push(
+          `"${file.name}" (${formatFileSizeBn(file.size)}) — প্রতি PDF সর্বোচ্চ ৪.২ MB হতে পারবে।`
+        );
+        continue;
+      }
+      if (kind === "image" && file.size > MAX_IMAGE_INPUT_BYTES) {
+        errors.push(`"${file.name}" ছবির সাইজ ২০ MB-এর কম হতে হবে।`);
+        continue;
+      }
+
+      const id = `${file.name}:${file.size}:${file.lastModified}`;
+      const alreadyExists =
+        queuedFilesRef.current.some((q) => q.id === id) ||
+        additions.some((q) => q.id === id);
+      if (alreadyExists) continue;
+
+      additions.push({
+        id,
+        file,
+        kind,
+        previewUrl: kind === "image" ? URL.createObjectURL(file) : undefined,
+      });
+    }
+
+    if (additions.length > 0) {
+      setQueuedFiles((prev) => [...prev, ...additions]);
+    }
+    setErrorMsg(errors.length > 0 ? errors.join(" ") : null);
+  }
+
+  function handleFileInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+    if (e.target.files && e.target.files.length > 0) {
+      enqueueFiles(e.target.files);
+    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function removeQueuedFile(id: string) {
+    setQueuedFiles((prev) => {
+      const target = prev.find((q) => q.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((q) => q.id !== id);
+    });
+  }
+
+  async function handleScanQueuedFiles() {
+    if (queuedFiles.length === 0) return;
+    setErrorMsg(null);
+    setAiStatus("ফাইলগুলো স্ক্যানের জন্য প্রস্তুত করা হচ্ছে...");
+
+    try {
+      const prepared = await Promise.all(
+        queuedFiles.map((q) => prepareFileForUpload(q.file))
+      );
+      const batches = buildUploadBatches(prepared);
+      const sub = subjectMap.get(formSubjectId);
+      const subjectName = sub?.nameBn ?? "HSC বিজ্ঞান";
+
+      const extractedParts: Array<{
+        title: string;
+        chapter: string;
+        content: string;
+        keyPoints: string[];
+        tags: string[];
+      }> = [];
+
+      for (let i = 0; i < batches.length; i += 1) {
+        const batch = batches[i];
+        const prefix =
+          batches.length > 1
+            ? `ব্যাচ ${toBnDigits(i + 1)}/${toBnDigits(batches.length)}: `
+            : "";
+
+        setAiStatus(`${prefix}AI ফাইল বিশ্লেষণ করছে...`);
+        const res = await api.extractNoteFromFiles(
+          {
+            files: batch.map((f) => ({
+              base64Data: f.base64Data,
+              mimeType: f.mimeType,
+              fileName: f.fileName,
+            })),
+            subjectName,
+          },
+          (msg) => setAiStatus(`${prefix}${msg}`)
+        );
+        extractedParts.push(res);
+      }
+
+      const firstWithTitle = extractedParts.find((p) => p.title?.trim());
+      const firstWithChapter = extractedParts.find((p) => p.chapter?.trim());
+      const combinedNewContent = extractedParts
+        .map((p) => p.content?.trim())
+        .filter(Boolean)
+        .join("\n\n---\n\n");
+
+      if (!formTitle.trim() && firstWithTitle) {
+        setFormTitle(firstWithTitle.title.trim());
+      }
+      if (!formChapter.trim() && firstWithChapter) {
+        setFormChapter(firstWithChapter.chapter.trim());
+      }
+      if (combinedNewContent) {
+        setFormContent((prev) =>
+          prev.trim() ? `${prev.trim()}\n\n---\n\n${combinedNewContent}` : combinedNewContent
+        );
+      }
+
+      const mergedKeyPoints = Array.from(
+        new Set([
+          ...formKeyPoints
+            .split("\n")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          ...extractedParts.flatMap((p) => p.keyPoints ?? []).map((s) => s.trim()).filter(Boolean),
+        ])
+      );
+      if (mergedKeyPoints.length > 0) {
+        setFormKeyPoints(mergedKeyPoints.join("\n"));
+      }
+
+      const mergedTags = Array.from(
+        new Set([
+          ...formTags
+            .split(/[,،]+/)
+            .map((s) => s.trim())
+            .filter(Boolean),
+          ...extractedParts.flatMap((p) => p.tags ?? []).map((s) => s.trim()).filter(Boolean),
+        ])
+      );
+      if (mergedTags.length > 0) {
+        setFormTags(mergedTags.join(", "));
+      }
+
+      const hasPdf = queuedFiles.some((q) => q.kind === "pdf");
+      setFormSourceType((prev) => (hasPdf || prev === "pdf" ? "pdf" : "image"));
+      clearQueuedFiles();
+      setAiStatus(null);
+    } catch (err) {
+      setAiStatus(null);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "ছবি বা PDF থেকে নোট পড়তে সমস্যা হয়েছে।"
+      );
+    }
   }
 
   async function handlePolishWithAI() {
@@ -296,7 +459,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
             তথ্য ও নোট ভাণ্ডার
           </h1>
           <p className="text-[14px] text-[#545047] mt-1">
-            তোমার সব অধ্যায়ের নোট, সূত্র, ও খাতার স্ক্যান করা ছবি — এখান থেকেই AI পরীক্ষা তৈরি করবে।
+            তোমার সব অধ্যায়ের নোট, সূত্র, খাতার একাধিক ছবি ও PDF — এখান থেকেই AI পরীক্ষা তৈরি করবে।
           </p>
         </div>
 
@@ -306,7 +469,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#14533C] text-[#FCF9F2] font-semibold text-[14px] hover:bg-[#0F412E] shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
         >
           <Plus className="h-4 w-4" />
-          <span>নতুন নোট / ছবি স্ক্যান</span>
+          <span>নতুন নোট / ছবি ও PDF স্ক্যান</span>
         </button>
       </div>
 
@@ -384,7 +547,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 কোনো নোট পাওয়া যায়নি
               </h3>
               <p className="text-[13px] text-[#545047] mt-1">
-                এই বিষয়ে তোমার প্রথম নোট যোগ করো অথবা খাতার ছবি আপলোড করে স্ক্যান করো।
+                এই বিষয়ে তোমার প্রথম নোট যোগ করো অথবা খাতার একাধিক ছবি বা PDF আপলোড করে স্ক্যান করো।
               </p>
               <button
                 type="button"
@@ -596,12 +759,12 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   {editingNote ? "নোট সম্পাদনা করো" : "সেকেন্ড ব্রেইনে নতুন তথ্য যোগ করো"}
                 </h3>
                 <p className="text-[12px] text-[#545047]">
-                  লিখে দাও অথবা খাতা/বইয়ের ছবি আপলোড করলে AI স্বয়ংক্রিয়ভাবে পড়ে নোট বানাবে
+                  লিখে দাও অথবা খাতা/বইয়ের একাধিক ছবি বা PDF আপলোড করলে AI স্বয়ংক্রিয়ভাবে পড়ে নোট বানাবে
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
                 className="p-1.5 rounded-lg hover:bg-[#E4DCCB] text-[#545047] cursor-pointer"
               >
                 <X className="h-5 w-5" />
@@ -609,38 +772,140 @@ export const VaultView: React.FC<VaultViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveNote} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
-              {/* AI Tools Strip */}
-              <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-[#E6F0EB]/60 border border-[#14533C]/20">
+              {/* AI Tools & Multi-Photo / PDF Dropzone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  if (!aiStatus && e.dataTransfer.files?.length) {
+                    enqueueFiles(e.dataTransfer.files);
+                  }
+                }}
+                className={`space-y-3 p-3.5 rounded-xl border transition-colors ${
+                  isDragging
+                    ? "bg-[#DCEAE3] border-[#14533C] border-dashed"
+                    : "bg-[#E6F0EB]/60 border-[#14533C]/20"
+                }`}
+              >
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
-                  onChange={handleImageUpload}
+                  accept="image/*,application/pdf,.pdf"
+                  multiple
+                  onChange={handleFileInputChange}
                   className="hidden"
                 />
-                <button
-                  type="button"
-                  disabled={Boolean(aiStatus)}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#14533C] text-[#FCF9F2] text-[13px] font-semibold hover:bg-[#0F412E] disabled:opacity-50 cursor-pointer"
-                >
-                  <Camera className="h-4 w-4" />
-                  <span>খাতা/বইয়ের ছবি স্ক্যান করো</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(aiStatus)}
-                  onClick={handlePolishWithAI}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#FCF9F2] border border-[#14533C]/30 text-[#14533C] text-[13px] font-semibold hover:bg-[#EFEAE0] disabled:opacity-50 cursor-pointer"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span>AI দিয়ে নোট গুছিয়ে মূল পয়েন্ট বের করো</span>
-                </button>
-                {aiStatus && (
-                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#14533C]">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    {aiStatus}
-                  </span>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={Boolean(aiStatus)}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#14533C] text-[#FCF9F2] text-[13px] font-semibold hover:bg-[#0F412E] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Camera className="h-4 w-4" />
+                    <span>
+                      {queuedFiles.length > 0
+                        ? "আরও ছবি / PDF যোগ করো"
+                        : "একাধিক ছবি / PDF যোগ করো"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(aiStatus)}
+                    onClick={handlePolishWithAI}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#FCF9F2] border border-[#14533C]/30 text-[#14533C] text-[13px] font-semibold hover:bg-[#EFEAE0] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>AI দিয়ে নোট গুছিয়ে মূল পয়েন্ট বের করো</span>
+                  </button>
+                  {aiStatus && (
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#14533C]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      {aiStatus}
+                    </span>
+                  )}
+                </div>
+
+                {queuedFiles.length === 0 ? (
+                  <div className="flex items-center gap-2 text-[12px] text-[#545047]">
+                    <Upload className="h-3.5 w-3.5 text-[#14533C] shrink-0" />
+                    <span>
+                      একসাথে একাধিক ছবি (JPG/PNG) বা PDF সিলেক্ট করো অথবা এখানে টেনে এনে ছাড়ো (প্রতি PDF সর্বোচ্চ ৪.২ MB)
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 pt-1 border-t border-[#14533C]/15">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {queuedFiles.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center gap-2.5 p-2 rounded-lg bg-[#FCF9F2] border border-[#DCD4C4]"
+                        >
+                          {item.kind === "image" && item.previewUrl ? (
+                            <img
+                              src={item.previewUrl}
+                              alt={item.file.name}
+                              className="h-10 w-10 rounded-md object-cover border border-[#DCD4C4] shrink-0"
+                            />
+                          ) : (
+                            <div className="h-10 w-10 rounded-md bg-[#F8E9E6] border border-[#B8432E]/25 flex items-center justify-center text-[#9C3522] shrink-0">
+                              <FileText className="h-5 w-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12px] font-semibold text-[#1C1B18] truncate">
+                              {item.file.name}
+                            </div>
+                            <div className="text-[11px] text-[#6D675C]">
+                              {item.kind === "pdf" ? "PDF ডকুমেন্ট" : "ছবি"} ·{" "}
+                              {formatFileSizeBn(item.file.size)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(aiStatus)}
+                            onClick={() => removeQueuedFile(item.id)}
+                            title="সরিয়ে ফেলো"
+                            className="p-1 rounded-md text-[#6D675C] hover:text-[#9C3522] hover:bg-[#F8E9E6] disabled:opacity-40 cursor-pointer"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[12px] font-medium text-[#14533C]">
+                        মোট {toBnDigits(queuedFiles.length)}টি ফাইল যুক্ত হয়েছে (
+                        {toBnDigits(queuedFiles.filter((f) => f.kind === "image").length)}টি ছবি,{" "}
+                        {toBnDigits(queuedFiles.filter((f) => f.kind === "pdf").length)}টি PDF)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={Boolean(aiStatus)}
+                          onClick={clearQueuedFiles}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#DCD4C4] bg-[#FCF9F2] text-[12px] font-medium text-[#545047] hover:bg-[#EFEAE0] disabled:opacity-50 cursor-pointer"
+                        >
+                          সব মুছো
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(aiStatus)}
+                          onClick={handleScanQueuedFiles}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#14533C] text-[#FCF9F2] text-[12px] font-semibold hover:bg-[#0F412E] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>সব ফাইল স্ক্যান করে নোট বানাও</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -739,7 +1004,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               <div className="pt-3 border-t border-[#ECE6D9] flex items-center justify-end gap-3">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={closeModal}
                   className="px-4 py-2 rounded-xl border border-[#DCD4C4] text-[13px] font-semibold text-[#545047] hover:bg-[#EFEAE0] cursor-pointer"
                 >
                   বাতিল

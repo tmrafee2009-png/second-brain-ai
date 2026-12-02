@@ -299,9 +299,14 @@ Return ONLY valid JSON:
   };
 }
 
-export async function extractNoteFromImageWithAI(params: {
+export interface ExtractableFileInput {
   base64Data: string;
   mimeType: string;
+  fileName?: string;
+}
+
+export async function extractNoteFromFilesWithAI(params: {
+  files: ExtractableFileInput[];
   subjectName: string;
 }): Promise<{
   title: string;
@@ -310,35 +315,54 @@ export async function extractNoteFromImageWithAI(params: {
   keyPoints: string[];
   tags: string[];
 }> {
-  const prompt = `You are helping Rafee, a Bangladesh HSC 2027 Science (Bangla Version) student, digitize a photo of his study notebook, textbook, or formula sheet into his Second Brain.
-Subject context: ${params.subjectName}
+  const hasPdf = params.files.some((f) => f.mimeType === "application/pdf");
+  const isMulti = params.files.length > 1 || hasPdf;
 
-Extract ALL text, definitions, equations, chemical formulas, biological terms, and diagrams described in this image accurately in Bangla (keep standard math/science symbols & English scientific terms as written).
-Organize the extracted info cleanly into structured study notes.
+  const prompt = `You are helping Rafee, a Bangladesh HSC 2027 Science (Bangla Version) student, digitize ${
+    isMulti
+      ? "multiple study notebook photos and/or PDF document pages"
+      : "a photo of his study notebook, textbook, or formula sheet"
+  } into his Second Brain.
+Subject context: ${params.subjectName}
+Total uploaded files: ${params.files.length}
+
+INSTRUCTIONS:
+- Read EVERY page of every PDF and EVERY image carefully in the exact order provided. Do NOT skip later pages or later images.
+- Extract ALL text, definitions, equations, chemical formulas, biological terms, tables, and diagrams described across all files accurately in Bangla (keep standard math/science symbols & English scientific terms as written).
+- Merge and organize all extracted information into ONE cohesive, cleanly formatted study note with numbered sections, clear subheadings, and formulas.
 
 Return ONLY valid JSON:
 {
-  "title": "Concise Bangla note title",
-  "chapter": "Detected chapter name in Bangla (or 'সাধারণ নোট')",
-  "content": "Complete, cleanly formatted study note content with numbered sections and formulas",
-  "keyPoints": ["3 to 5 bullet takeaways in Bangla"],
-  "tags": ["2 to 4 short Bangla tags like সূত্র, সংজ্ঞা, বোর্ড গুরুত্বপূর্ণ, গাণিতিক সমস্যা"]
+  "title": "Concise Bangla note title covering all pages/files",
+  "chapter": "Detected chapter name in Bangla (or 'সাধারণ অধ্যায়')",
+  "content": "Complete, cleanly formatted study note content combining all uploaded photos/PDF pages with numbered sections and formulas",
+  "keyPoints": ["3 to 8 bullet takeaways in Bangla"],
+  "tags": ["2 to 5 short Bangla tags like সূত্র, সংজ্ঞা, বোর্ড গুরুত্বপূর্ণ, গাণিতিক সমস্যা"]
 }`;
+
+  const fileParts = params.files.flatMap((file, idx) => {
+    const label =
+      file.mimeType === "application/pdf" ? "PDF Document" : "Image";
+    const namePart = file.fileName ? ` (${file.fileName})` : "";
+    return [
+      {
+        text: `--- Source File ${idx + 1}${namePart} [${label}] ---`,
+      },
+      {
+        inlineData: {
+          data: file.base64Data,
+          mimeType: file.mimeType,
+        },
+      },
+    ];
+  });
 
   const response = await ai.models.generateContent({
     model: AI_MODEL,
     contents: [
       {
         role: "user",
-        parts: [
-          {
-            inlineData: {
-              data: params.base64Data,
-              mimeType: params.mimeType,
-            },
-          },
-          { text: prompt },
-        ],
+        parts: [...fileParts, { text: prompt }],
       },
     ],
     config: {
@@ -356,12 +380,25 @@ Return ONLY valid JSON:
   }>(response.text ?? "{}");
 
   return {
-    title: parsed.title || "স্ক্যান করা নোট",
+    title: parsed.title || (hasPdf ? "PDF থেকে সংগৃহীত নোট" : "স্ক্যান করা নোট"),
     chapter: parsed.chapter || "সাধারণ অধ্যায়",
     content: parsed.content || "",
-    keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints.slice(0, 6) : [],
-    tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 5) : ["ছবি থেকে নোট"],
+    keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints.slice(0, 8) : [],
+    tags: Array.isArray(parsed.tags)
+      ? parsed.tags.slice(0, 5)
+      : [hasPdf ? "PDF নোট" : "ছবি থেকে নোট"],
   };
+}
+
+export async function extractNoteFromImageWithAI(params: {
+  base64Data: string;
+  mimeType: string;
+  subjectName: string;
+}) {
+  return extractNoteFromFilesWithAI({
+    files: [{ base64Data: params.base64Data, mimeType: params.mimeType }],
+    subjectName: params.subjectName,
+  });
 }
 
 export async function polishNoteWithAI(params: {

@@ -1,5 +1,5 @@
 import type { Config } from "@netlify/server";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import {
@@ -14,11 +14,12 @@ import {
 import { ensureSeeded } from "./seed.js";
 import {
   createTutorStream,
-  extractNoteFromImageWithAI,
+  extractNoteFromFilesWithAI,
   generateExamWithAI,
   generateFlashcardsWithAI,
   gradeExamWithAI,
   polishNoteWithAI,
+  type ExtractableFileInput,
 } from "./ai.js";
 
 const app = new Hono();
@@ -276,7 +277,9 @@ app.post("/api/notes", async (c) => {
     ? body.tags.map(String).filter(Boolean)
     : [];
   const sourceType =
-    body.sourceType === "image" || body.sourceType === "mistake_review"
+    body.sourceType === "image" ||
+    body.sourceType === "pdf" ||
+    body.sourceType === "mistake_review"
       ? body.sourceType
       : "text";
 
@@ -328,26 +331,85 @@ app.delete("/api/notes/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-app.post("/api/notes/extract-image", async (c) => {
-  const body = await c.req.json();
-  const base64Data = String(body.base64Data ?? "").replace(/^data:[^;]+;base64,/, "");
-  const mimeType = String(body.mimeType ?? "image/jpeg");
+function normalizeExtractableFiles(body: Record<string, unknown>): ExtractableFileInput[] {
+  const rawList: Array<Record<string, unknown>> = Array.isArray(body.files)
+    ? body.files.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    : body.base64Data
+      ? [body]
+      : [];
+
+  const normalized: ExtractableFileInput[] = [];
+  for (const item of rawList) {
+    const rawBase64 = String(item.base64Data ?? "");
+    const dataUrlMimeMatch = rawBase64.match(/^data:([^;]+);base64,/i);
+    const base64Data = rawBase64.replace(/^data:[^;]+;base64,/i, "").trim();
+    if (!base64Data) continue;
+
+    const fileName = typeof item.fileName === "string" ? item.fileName.trim() : undefined;
+    let mimeType = String(item.mimeType ?? dataUrlMimeMatch?.[1] ?? "").trim().toLowerCase();
+    if ((!mimeType || mimeType === "application/octet-stream") && fileName?.toLowerCase().endsWith(".pdf")) {
+      mimeType = "application/pdf";
+    }
+    if (!mimeType) mimeType = "image/jpeg";
+
+    if (!mimeType.startsWith("image/") && mimeType !== "application/pdf") {
+      throw new Error("শুধুমাত্র ছবি (JPG, PNG, WebP) অথবা PDF ফাইল আপলোড করা যাবে।");
+    }
+
+    normalized.push({ base64Data, mimeType, fileName });
+  }
+  return normalized;
+}
+
+async function handleExtractFilesRequest(c: Context) {
+  const body = (await c.req.json()) as Record<string, unknown>;
   const subjectName = String(body.subjectName ?? "HSC বিজ্ঞান");
 
-  if (!base64Data) {
-    return c.json({ error: "ছবি আপলোড করা হয়নি।" }, 400);
+  let files: ExtractableFileInput[];
+  try {
+    files = normalizeExtractableFiles(body);
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : "ফাইল ফরম্যাট সঠিক নয়।" },
+      400
+    );
   }
 
+  if (files.length === 0) {
+    return c.json({ error: "কোনো ছবি বা PDF আপলোড করা হয়নি।" }, 400);
+  }
+
+  const totalBase64Chars = files.reduce((sum, f) => sum + f.base64Data.length, 0);
+  if (totalBase64Chars > 5.8 * 1024 * 1024) {
+    return c.json(
+      { error: "ফাইলগুলোর মোট সাইজ বেশি হয়ে গেছে। কম ফাইল বা ছোট PDF দিয়ে চেষ্টা করো।" },
+      413
+    );
+  }
+
+  const pdfCount = files.filter((f) => f.mimeType === "application/pdf").length;
+  const imageCount = files.length - pdfCount;
+  const statusMsg =
+    pdfCount > 0 && imageCount > 0
+      ? `${imageCount}টি ছবি ও ${pdfCount}টি PDF থেকে লেখা ও সূত্র পড়া হচ্ছে...`
+      : pdfCount > 0
+        ? `${pdfCount}টি PDF ডকুমেন্ট থেকে লেখা ও সূত্র পড়া হচ্ছে...`
+        : imageCount > 1
+          ? `${imageCount}টি ছবি থেকে লেখা ও সূত্র পড়া হচ্ছে...`
+          : "ছবি থেকে লেখা ও সূত্র পড়া হচ্ছে...";
+
   return sseResponse(async (send) => {
-    send("status", { message: "ছবি থেকে লেখা ও সূত্র পড়া হচ্ছে..." });
-    const extracted = await extractNoteFromImageWithAI({
-      base64Data,
-      mimeType,
+    send("status", { message: statusMsg });
+    const extracted = await extractNoteFromFilesWithAI({
+      files,
       subjectName,
     });
     send("done", extracted);
   });
-});
+}
+
+app.post("/api/notes/extract-files", handleExtractFilesRequest);
+app.post("/api/notes/extract-image", handleExtractFilesRequest);
 
 app.post("/api/notes/polish", async (c) => {
   const body = await c.req.json();

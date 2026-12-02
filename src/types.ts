@@ -31,7 +31,7 @@ export interface NoteItem {
   content: string;
   keyPoints: string[];
   tags: string[];
-  sourceType: "text" | "image" | "mistake_review";
+  sourceType: "text" | "image" | "pdf" | "mistake_review";
   isPinned: boolean;
   createdAt: string;
   updatedAt: string;
