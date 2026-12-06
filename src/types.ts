@@ -1,3 +1,181 @@
+export type VisualTone = "emerald" | "vermilion" | "navy" | "ochre" | "neutral";
+
+export interface GraphSeries {
+  label?: string;
+  color?: VisualTone;
+  style?: "solid" | "dashed";
+  points: Array<[number, number]>;
+  showDots?: boolean;
+}
+
+export interface GraphVisualSpec {
+  kind: "graph";
+  title?: string;
+  caption?: string;
+  xLabel: string;
+  yLabel: string;
+  xDomain: [number, number];
+  yDomain: [number, number];
+  grid?: boolean;
+  series: GraphSeries[];
+  markers?: Array<{ x: number; y: number; label: string; color?: VisualTone }>;
+}
+
+export type GeometryElement =
+  | {
+      type: "line";
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      dashed?: boolean;
+      color?: VisualTone;
+      label?: string;
+    }
+  | {
+      type: "arrow";
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      color?: VisualTone;
+      label?: string;
+    }
+  | {
+      type: "polygon";
+      points: Array<[number, number]>;
+      fill?: string;
+      stroke?: VisualTone;
+      label?: string;
+    }
+  | {
+      type: "circle";
+      cx: number;
+      cy: number;
+      r: number;
+      fill?: string;
+      stroke?: VisualTone;
+      label?: string;
+    }
+  | {
+      type: "arc";
+      cx: number;
+      cy: number;
+      r: number;
+      startDeg: number;
+      endDeg: number;
+      color?: VisualTone;
+      label?: string;
+    }
+  | {
+      type: "point";
+      x: number;
+      y: number;
+      label?: string;
+      color?: VisualTone;
+    }
+  | {
+      type: "text";
+      x: number;
+      y: number;
+      text: string;
+      color?: VisualTone;
+    };
+
+export interface GeometryVisualSpec {
+  kind: "geometry";
+  title?: string;
+  caption?: string;
+  bounds: { minX: number; maxX: number; minY: number; maxY: number };
+  showAxes?: boolean;
+  elements: GeometryElement[];
+}
+
+export interface FlowchartVisualSpec {
+  kind: "flowchart";
+  title?: string;
+  caption?: string;
+  direction?: "horizontal" | "vertical";
+  nodes: Array<{
+    id: string;
+    label: string;
+    sublabel?: string;
+    tone?: VisualTone;
+  }>;
+  edges: Array<{
+    from: string;
+    to: string;
+    label?: string;
+  }>;
+}
+
+export interface TableVisualSpec {
+  kind: "table";
+  title?: string;
+  caption?: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface SvgVisualSpec {
+  kind: "svg";
+  title?: string;
+  caption?: string;
+  viewBox?: string;
+  svgContent: string;
+}
+
+export type VisualSpec =
+  | GraphVisualSpec
+  | GeometryVisualSpec
+  | FlowchartVisualSpec
+  | TableVisualSpec
+  | SvgVisualSpec;
+
+export type PresentationFormat =
+  | "text"
+  | "diagram"
+  | "graph"
+  | "equation"
+  | "mixed";
+
+export type PresentationMode = "auto" | "text_only" | "visual_priority";
+
+export type ExamDifficulty =
+  | "standard"
+  | "advanced"
+  | "buet"
+  | "medical"
+  | "board"
+  | "admission"
+  | "revision";
+
+export interface ExplanationDetails {
+  stepByStepSolution: string;
+  whyCorrect: string;
+  distractorAnalysis?: Array<{
+    optionIndex: number;
+    reason: string;
+  }>;
+  formulaUsed?: string;
+  commonMistake?: string;
+  explanationVisual?: VisualSpec | null;
+}
+
+export interface VerificationMeta {
+  method: "programmatic_and_ai" | "ai_independent" | "structural_only";
+  programmaticCheck?: {
+    checked: boolean;
+    passed?: boolean;
+    computedValue?: number;
+    expectedValue?: number;
+    expression?: string;
+    unit?: string;
+  };
+  issues?: string[];
+  regenerationAttempts?: number;
+}
+
 export interface StudySettings {
   id: number;
   studentName: string;
@@ -32,6 +210,8 @@ export interface NoteItem {
   keyPoints: string[];
   tags: string[];
   sourceType: "text" | "image" | "pdf" | "mistake_review";
+  visuals?: VisualSpec[];
+  uncertainties?: string[];
   isPinned: boolean;
   createdAt: string;
   updatedAt: string;
@@ -55,7 +235,8 @@ export interface ExamItem {
   title: string;
   subjectId: number | null;
   examType: "mcq" | "cq" | "combined";
-  difficulty: "board" | "admission" | "revision";
+  difficulty: ExamDifficulty;
+  presentationMode?: PresentationMode;
   language: "bn" | "en";
   durationMinutes: number;
   totalMarks: number;
@@ -78,6 +259,11 @@ export interface ExamQuestionItem {
   correctOptionIndex: number | null;
   cqParts: CqPart[] | null;
   explanation: string;
+  explanationDetails?: ExplanationDetails | null;
+  presentationFormat?: PresentationFormat;
+  visualSpec?: VisualSpec | null;
+  verificationStatus?: "verified" | "unverified" | "legacy";
+  verificationMeta?: VerificationMeta | null;
   topic: string;
   marks: number;
   userOptionIndex: number | null;

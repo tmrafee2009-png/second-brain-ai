@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   BookPlus,
   Check,
@@ -11,14 +12,18 @@ import {
   Loader2,
   Play,
   Save,
+  ShieldCheck,
   Sparkles,
   Trash2,
   XCircle,
 } from "lucide-react";
 import type {
+  ExamDifficulty,
   ExamItem,
   ExamQuestionItem,
   NoteItem,
+  PresentationFormat,
+  PresentationMode,
   SubjectWithStats,
 } from "../types";
 import { api } from "../api";
@@ -31,6 +36,25 @@ import {
   toBnDigits,
 } from "../utils/format";
 import { RichText } from "./RichText";
+import { DiagramRenderer } from "./DiagramRenderer";
+
+const FORMAT_LABELS_BN: Record<PresentationFormat, string> = {
+  text: "টেক্সট",
+  diagram: "ডায়াগ্রাম",
+  graph: "গ্রাফ",
+  equation: "সমীকরণ",
+  mixed: "মিশ্রিত (টেক্সট + চিত্র)",
+};
+
+const DIFFICULTY_LABELS_BN: Record<ExamDifficulty, string> = {
+  standard: "Standard (HSC বোর্ড)",
+  advanced: "Advanced (গভীর বিশ্লেষণ)",
+  buet: "BUET অ্যাডমিশন",
+  medical: "Medical অ্যাডমিশন",
+  board: "HSC বোর্ড",
+  admission: "অ্যাডমিশন",
+  revision: "দ্রুত রিভিশন",
+};
 
 interface ExamStudioViewProps {
   subjects: SubjectWithStats[];
@@ -72,7 +96,8 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
   const [subjectNotes, setSubjectNotes] = useState<NoteItem[]>([]);
   const [selectedNoteIds, setSelectedNoteIds] = useState<number[]>(initialNoteIds ?? []);
   const [examType, setExamType] = useState<"mcq" | "cq" | "combined">("combined");
-  const [difficulty, setDifficulty] = useState<"board" | "admission" | "revision">("board");
+  const [difficulty, setDifficulty] = useState<ExamDifficulty>("standard");
+  const [presentationMode, setPresentationMode] = useState<PresentationMode>("auto");
   const [language, setLanguage] = useState<"bn" | "en">("bn");
   const [mcqCount, setMcqCount] = useState<number>(8);
   const [cqCount, setCqCount] = useState<number>(1);
@@ -228,6 +253,7 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
           mcqCount: effMcq,
           cqCount: effCq,
           difficulty,
+          presentationMode,
           language,
           durationMinutes: Math.max(10, effMcq * 1 + effCq * 22),
           customFocus: customFocus.trim() || undefined,
@@ -326,8 +352,10 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
             q.options && q.correctOptionIndex !== null
               ? q.options[q.correctOptionIndex]
               : "";
+          const detailedSol =
+            q.explanationDetails?.stepByStepSolution || q.explanation;
           lines.push(
-            `প্রশ্ন ${toBnDigits(q.questionNumber)} (MCQ - ${q.topic}):\n${q.prompt}\nসঠিক উত্তর: ${correctText}\nব্যাখ্যা: ${q.explanation}`
+            `প্রশ্ন ${toBnDigits(q.questionNumber)} (MCQ - ${q.topic}):\n${q.prompt}\nসঠিক উত্তর: ${correctText}\nসমাধান ও ব্যাখ্যা: ${detailedSol}`
           );
         } else {
           const partSummaries = (q.cqParts ?? [])
@@ -579,17 +607,51 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                   className="rounded-2xl border border-[#DCD4C4] bg-[#FCF9F2] p-5 sm:p-6"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
                       <span className="h-7 w-7 rounded-lg bg-[#EFEAE0] text-[#1C1B18] font-mono-tech text-[13px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                         {toBnDigits(q.questionNumber)}
                       </span>
-                      <div>
-                        <div className="text-[11px] text-[#847E72] font-medium mb-1">
-                          বহুনির্বাচনি (MCQ) · {q.topic} · মান: {toBnDigits(q.marks)}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#847E72] font-medium mb-1">
+                          <span>
+                            বহুনির্বাচনি (MCQ) · {q.topic} · মান: {toBnDigits(q.marks)}
+                          </span>
+                          {q.presentationFormat && q.presentationFormat !== "text" && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#EFEAE0] text-[#545047]">
+                              {FORMAT_LABELS_BN[q.presentationFormat] ?? q.presentationFormat}
+                            </span>
+                          )}
+                          {q.verificationStatus === "verified" && (
+                            <span
+                              title={
+                                q.verificationMeta?.programmaticCheck?.checked
+                                  ? "প্রোগ্রাম্যাটিক গাণিতিক হিসাব ও স্বাধীন যাচাই উত্তীর্ণ"
+                                  : "স্বাধীন বৈজ্ঞানিক ও যৌক্তিক যাচাই উত্তীর্ণ"
+                              }
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#E6F0EB] text-[#14533C] font-semibold"
+                            >
+                              <ShieldCheck className="h-3 w-3" />
+                              <span>যাচাইকৃত</span>
+                            </span>
+                          )}
+                          {q.verificationStatus === "unverified" && (
+                            <span
+                              title={(q.verificationMeta?.issues ?? []).join(" | ")}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F6EEDC] text-[#7D5512] font-semibold"
+                            >
+                              <AlertTriangle className="h-3 w-3" />
+                              <span>যাচাই অসম্পূর্ণ</span>
+                            </span>
+                          )}
                         </div>
-                        <div className="text-[16px] font-medium text-[#1C1B18] whitespace-pre-wrap leading-relaxed">
-                          {q.prompt}
+                        <div className="text-[16px] font-medium text-[#1C1B18] leading-relaxed">
+                          <RichText text={q.prompt} />
                         </div>
+                        {q.visualSpec && (
+                          <div className="mt-3">
+                            <DiagramRenderer spec={q.visualSpec} />
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -663,11 +725,67 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                     })}
                   </div>
 
-                  {/* Explanation after grading */}
-                  {isCompleted && q.explanation && (
-                    <div className="mt-4 sm:ml-10 rounded-xl bg-[#F6F2E9] border border-[#E2DAC8] p-3.5 text-[13px] text-[#3D3A33]">
-                      <span className="font-semibold text-[#14533C]">ব্যাখ্যা: </span>
-                      {q.explanation}
+                  {/* Detailed Step-by-Step Explanation after grading */}
+                  {isCompleted && (q.explanationDetails || q.explanation) && (
+                    <div className="mt-4 sm:ml-10 rounded-xl bg-[#F6F2E9] border border-[#E2DAC8] p-4 text-[13px] text-[#282621] space-y-2.5">
+                      {q.explanationDetails?.formulaUsed && (
+                        <div className="rounded-lg bg-[#FCF9F2] border border-[#DCD4C4] px-3 py-1.5 text-[12.5px]">
+                          <span className="font-semibold text-[#14533C]">প্রয়োজনীয় সূত্র/নীতি: </span>
+                          <span className="font-mono-tech">{q.explanationDetails.formulaUsed}</span>
+                        </div>
+                      )}
+
+                      <div>
+                        <div className="font-semibold text-[#14533C] mb-1">
+                          ধাপে ধাপে সমাধান:
+                        </div>
+                        <RichText
+                          text={
+                            q.explanationDetails?.stepByStepSolution || q.explanation
+                          }
+                        />
+                      </div>
+
+                      {q.explanationDetails?.whyCorrect &&
+                        q.explanationDetails.whyCorrect !==
+                          q.explanationDetails.stepByStepSolution && (
+                          <div>
+                            <span className="font-semibold text-[#14533C]">
+                              কেন এটি সঠিক:{" "}
+                            </span>
+                            <span>{q.explanationDetails.whyCorrect}</span>
+                          </div>
+                        )}
+
+                      {q.explanationDetails?.distractorAnalysis &&
+                        q.explanationDetails.distractorAnalysis.length > 0 && (
+                          <div className="pt-1 border-t border-[#E2DAC8]">
+                            <div className="font-semibold text-[#545047] mb-1">
+                              অন্যান্য অপশন কেন সঠিক নয়:
+                            </div>
+                            <ul className="space-y-1 text-[12.5px] text-[#3D3A33]">
+                              {q.explanationDetails.distractorAnalysis.map((d, dIdx) => (
+                                <li key={dIdx}>
+                                  <span className="font-semibold text-[#9C3522]">
+                                    ({labels[d.optionIndex] ?? d.optionIndex})
+                                  </span>{" "}
+                                  {d.reason}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                      {q.explanationDetails?.commonMistake && (
+                        <div className="rounded-lg bg-[#F6EEDC]/80 border border-[#B07A22]/25 px-3 py-2 text-[12.5px] text-[#7D5512]">
+                          <strong>সাধারণ ভুল সতর্কতা:</strong>{" "}
+                          {q.explanationDetails.commonMistake}
+                        </div>
+                      )}
+
+                      {q.explanationDetails?.explanationVisual && (
+                        <DiagramRenderer spec={q.explanationDetails.explanationVisual} />
+                      )}
                     </div>
                   )}
                 </div>
@@ -688,11 +806,23 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                 className="rounded-2xl border-2 border-[#D4CBB9] bg-[#FCF9F2] p-5 sm:p-7 space-y-5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#14533C] text-[#FCF9F2] text-[12px] font-semibold">
                       সৃজনশীল প্রশ্ন {toBnDigits(q.questionNumber)} · মান: {toBnDigits(q.marks)}
                     </span>
-                    <span className="ml-2.5 text-[12px] text-[#847E72]">{q.topic}</span>
+                    <span className="text-[12px] text-[#847E72]">{q.topic}</span>
+                    {q.verificationStatus === "verified" && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#E6F0EB] text-[#14533C] text-[11px] font-semibold">
+                        <ShieldCheck className="h-3 w-3" />
+                        <span>যাচাইকৃত</span>
+                      </span>
+                    )}
+                    {q.verificationStatus === "unverified" && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F6EEDC] text-[#7D5512] text-[11px] font-semibold">
+                        <AlertTriangle className="h-3 w-3" />
+                        <span>যাচাই অসম্পূর্ণ</span>
+                      </span>
+                    )}
                   </div>
                   {isCompleted && (
                     <span className="font-mono-tech text-[14px] font-bold px-3 py-1 rounded-lg bg-[#F8E9E6] text-[#B8432E] border border-[#B8432E]/25">
@@ -702,14 +832,15 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                 </div>
 
                 {/* উদ্দীপক (Stem Box) */}
-                <div className="rounded-xl bg-[#F2ECE0] border-l-4 border-[#14533C] p-4 sm:p-5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#14533C] mb-1.5">
+                <div className="rounded-xl bg-[#F2ECE0] border-l-4 border-[#14533C] p-4 sm:p-5 space-y-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#14533C]">
                     উদ্দীপক (Stimulus)
                   </div>
                   <RichText
                     text={q.prompt}
                     className="font-bangla-serif text-[15px] text-[#1C1B18] leading-relaxed"
                   />
+                  {q.visualSpec && <DiagramRenderer spec={q.visualSpec} />}
                 </div>
 
                 {/* 4 CQ Sub-parts (ক, খ, গ, ঘ) */}
@@ -891,15 +1022,55 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
               </label>
               <select
                 value={difficulty}
-                onChange={(e) =>
-                  setDifficulty(e.target.value as "board" | "admission" | "revision")
-                }
+                onChange={(e) => setDifficulty(e.target.value as ExamDifficulty)}
                 className="w-full rounded-xl border border-[#D4CBB9] bg-[#F6F2E9] px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#14533C]"
               >
-                <option value="board">HSC বোর্ড স্ট্যান্ডার্ড (২০২৭)</option>
-                <option value="admission">বুয়েট / মেডিকেল অ্যাডমিশন লেভেল</option>
+                <option value="standard">Standard · HSC বোর্ড স্ট্যান্ডার্ড (২০২৭)</option>
+                <option value="advanced">Advanced · গভীর কনসেপ্ট ও মাল্টি-স্টেপ</option>
+                <option value="buet">BUET-level · বুয়েট অ্যাডমিশন স্ট্যান্ডার্ড</option>
+                <option value="medical">Medical-level · মেডিকেল অ্যাডমিশন স্ট্যান্ডার্ড</option>
                 <option value="revision">বেসিক দ্রুত রিভিশন</option>
               </select>
+            </div>
+          </div>
+
+          {/* Presentation Mode Selector */}
+          <div>
+            <label className="block text-[12px] font-semibold text-[#545047] mb-1.5">
+              প্রশ্নের উপস্থাপন ধরন (Text / Diagram / Graph Mix)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {[
+                {
+                  id: "auto" as const,
+                  title: "বুদ্ধিমান মিশ্রণ (Auto)",
+                  desc: "টপিক বুঝে টেক্সট, ডায়াগ্রাম, গ্রাফ ও সমীকরণ",
+                },
+                {
+                  id: "text_only" as const,
+                  title: "শুধু টেক্সট ও সমীকরণ",
+                  desc: "কোনো ডায়াগ্রাম বা গ্রাফ ছাড়া",
+                },
+                {
+                  id: "visual_priority" as const,
+                  title: "ডায়াগ্রাম ও গ্রাফ প্রাধান্য",
+                  desc: "প্রয়োজনীয় চিত্র ও গ্রাফসহ সমস্যা",
+                },
+              ].map((pm) => (
+                <button
+                  key={pm.id}
+                  type="button"
+                  onClick={() => setPresentationMode(pm.id)}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    presentationMode === pm.id
+                      ? "border-[#14533C] bg-[#E6F0EB] text-[#14533C]"
+                      : "border-[#DCD4C4] bg-[#F6F2E9] text-[#545047] hover:bg-[#EFEAE0]"
+                  }`}
+                >
+                  <div className="text-[13px] font-semibold">{pm.title}</div>
+                  <div className="text-[11px] opacity-80 mt-0.5">{pm.desc}</div>
+                </button>
+              ))}
             </div>
           </div>
 
@@ -1159,6 +1330,8 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                           <span className="uppercase font-mono-tech text-[11px]">
                             {ex.examType}
                           </span>
+                          <span>·</span>
+                          <span>{DIFFICULTY_LABELS_BN[ex.difficulty] ?? ex.difficulty}</span>
                           <span>·</span>
                           <span>{formatShortDateBn(ex.createdAt)}</span>
                         </div>

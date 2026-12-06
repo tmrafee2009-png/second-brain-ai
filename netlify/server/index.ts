@@ -10,6 +10,9 @@ import {
   flashcards,
   chatMessages,
   studySettings,
+  type ExamDifficulty,
+  type PresentationMode,
+  type VisualSpec,
 } from "../../db/schema.js";
 import { ensureSeeded } from "./seed.js";
 import {
@@ -19,8 +22,11 @@ import {
   generateFlashcardsWithAI,
   gradeExamWithAI,
   polishNoteWithAI,
+  synthesizeCombinedNoteWithAI,
   type ExtractableFileInput,
+  type ExtractedNotePayload,
 } from "./ai.js";
+import { validateVisualSpec } from "./questionValidator.js";
 
 const app = new Hono();
 
@@ -276,6 +282,15 @@ app.post("/api/notes", async (c) => {
   const tags = Array.isArray(body.tags)
     ? body.tags.map(String).filter(Boolean)
     : [];
+  const uncertainties = Array.isArray(body.uncertainties)
+    ? body.uncertainties.map(String).filter(Boolean)
+    : [];
+  const visuals: VisualSpec[] = Array.isArray(body.visuals)
+    ? body.visuals
+        .map((v: unknown) => validateVisualSpec(v))
+        .filter((r: ReturnType<typeof validateVisualSpec>) => r.valid && r.sanitized)
+        .map((r: ReturnType<typeof validateVisualSpec>) => r.sanitized!)
+    : [];
   const sourceType =
     body.sourceType === "image" ||
     body.sourceType === "pdf" ||
@@ -292,6 +307,8 @@ app.post("/api/notes", async (c) => {
       content,
       keyPoints,
       tags,
+      visuals,
+      uncertainties,
       sourceType,
       isPinned: Boolean(body.isPinned),
     })
@@ -313,6 +330,15 @@ app.patch("/api/notes/:id", async (c) => {
   if (body.content !== undefined) updates.content = String(body.content).trim();
   if (Array.isArray(body.keyPoints)) updates.keyPoints = body.keyPoints.map(String).filter(Boolean);
   if (Array.isArray(body.tags)) updates.tags = body.tags.map(String).filter(Boolean);
+  if (Array.isArray(body.uncertainties)) {
+    updates.uncertainties = body.uncertainties.map(String).filter(Boolean);
+  }
+  if (Array.isArray(body.visuals)) {
+    updates.visuals = body.visuals
+      .map((v: unknown) => validateVisualSpec(v))
+      .filter((r: ReturnType<typeof validateVisualSpec>) => r.valid && r.sanitized)
+      .map((r: ReturnType<typeof validateVisualSpec>) => r.sanitized!);
+  }
   if (typeof body.isPinned === "boolean") updates.isPinned = body.isPinned;
 
   const [updated] = await db
@@ -411,6 +437,20 @@ async function handleExtractFilesRequest(c: Context) {
 app.post("/api/notes/extract-files", handleExtractFilesRequest);
 app.post("/api/notes/extract-image", handleExtractFilesRequest);
 
+app.post("/api/notes/synthesize", async (c) => {
+  const body = await c.req.json();
+  const subjectName = String(body.subjectName ?? "HSC বিজ্ঞান");
+  const parts: ExtractedNotePayload[] = Array.isArray(body.parts) ? body.parts : [];
+  if (parts.length === 0) {
+    return c.json({ error: "সমন্বয় করার মতো কোনো নোট অংশ নেই।" }, 400);
+  }
+  return sseResponse(async (send) => {
+    send("status", { message: "সব পৃষ্ঠার তথ্য একত্রিত ও ডুপ্লিকেট বাদ দেওয়া হচ্ছে..." });
+    const merged = await synthesizeCombinedNoteWithAI({ subjectName, parts });
+    send("done", merged);
+  });
+});
+
 app.post("/api/notes/polish", async (c) => {
   const body = await c.req.json();
   const title = String(body.title ?? "").trim();
@@ -463,10 +503,22 @@ app.post("/api/exams/generate", async (c) => {
     : [];
   const examType: "mcq" | "cq" | "combined" =
     body.examType === "cq" || body.examType === "combined" ? body.examType : "mcq";
-  const difficulty: "board" | "admission" | "revision" =
-    body.difficulty === "admission" || body.difficulty === "revision"
-      ? body.difficulty
-      : "board";
+  const ALLOWED_DIFFICULTIES = new Set<ExamDifficulty>([
+    "standard",
+    "advanced",
+    "buet",
+    "medical",
+    "board",
+    "admission",
+    "revision",
+  ]);
+  const difficulty: ExamDifficulty = ALLOWED_DIFFICULTIES.has(body.difficulty)
+    ? body.difficulty
+    : "standard";
+  const presentationMode: PresentationMode =
+    body.presentationMode === "text_only" || body.presentationMode === "visual_priority"
+      ? body.presentationMode
+      : "auto";
   const language: "bn" | "en" = body.language === "en" ? "en" : "bn";
   const mcqCount = Math.min(25, Math.max(0, Number(body.mcqCount ?? (examType === "cq" ? 0 : 10))));
   const cqCount = Math.min(4, Math.max(0, Number(body.cqCount ?? (examType === "mcq" ? 0 : 2))));
@@ -502,7 +554,7 @@ app.post("/api/exams/generate", async (c) => {
       : "HSC বিজ্ঞান";
 
     send("status", {
-      message: `${selectedNotes.length}টি নোট বিশ্লেষণ করে বোর্ড স্ট্যান্ডার্ড প্রশ্ন তৈরি হচ্ছে...`,
+      message: `${selectedNotes.length}টি নোট বিশ্লেষণ করে প্রশ্ন তৈরি ও যাচাই শুরু হচ্ছে...`,
     });
 
     const generated = await generateExamWithAI({
@@ -519,11 +571,13 @@ app.post("/api/exams/generate", async (c) => {
       mcqCount,
       cqCount,
       difficulty,
+      presentationMode,
       language,
       customFocus,
+      onStatus: (msg) => send("status", { message: msg }),
     });
 
-    send("status", { message: "পরীক্ষার প্রশ্নপত্র সংরক্ষণ করা হচ্ছে..." });
+    send("status", { message: "যাচাইকৃত প্রশ্নপত্র সংরক্ষণ করা হচ্ছে..." });
 
     const totalMarks = generated.questions.reduce((acc, q) => acc + q.marks, 0);
     const defaultDuration =
@@ -537,6 +591,7 @@ app.post("/api/exams/generate", async (c) => {
         subjectId: effectiveSubjectId,
         examType,
         difficulty,
+        presentationMode,
         language,
         durationMinutes: defaultDuration,
         totalMarks,
@@ -557,6 +612,11 @@ app.post("/api/exams/generate", async (c) => {
           correctOptionIndex: q.correctOptionIndex ?? null,
           cqParts: q.cqParts ?? null,
           explanation: q.explanation,
+          explanationDetails: q.explanationDetails ?? null,
+          presentationFormat: q.presentationFormat,
+          visualSpec: q.visualSpec ?? null,
+          verificationStatus: q.verificationStatus,
+          verificationMeta: q.verificationMeta ?? null,
           topic: q.topic,
           marks: q.marks,
         }))

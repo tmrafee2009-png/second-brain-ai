@@ -76,13 +76,16 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-function compressImageToBase64(file: File): Promise<{ base64Data: string; mimeType: string } | null> {
+function compressImageToBase64(
+  file: File,
+  maxDim = 2000,
+  quality = 0.85
+): Promise<{ base64Data: string; mimeType: string } | null> {
   return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       try {
-        const maxDim = 2000;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
           const scale = maxDim / Math.max(width, height);
@@ -102,7 +105,7 @@ function compressImageToBase64(file: File): Promise<{ base64Data: string; mimeTy
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
 
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
         const base64Data = dataUrl.replace(/^data:[^;]+;base64,/, "");
         resolve(base64Data ? { base64Data, mimeType: "image/jpeg" } : null);
       } catch {
@@ -121,9 +124,12 @@ function compressImageToBase64(file: File): Promise<{ base64Data: string; mimeTy
 
 /**
  * Validates and prepares an image or PDF file for upload.
- * Oversized images are downscaled client-side so multiple photos fit inside serverless payload limits.
+ * Adaptive compression ensures multi-image sets fit inside one combined request whenever possible.
  */
-export async function prepareFileForUpload(file: File): Promise<PreparedUploadFile> {
+export async function prepareFileForUpload(
+  file: File,
+  totalImageCount = 1
+): Promise<PreparedUploadFile> {
   const kind = getFileKind(file);
   if (!kind) {
     throw new Error(`"${file.name}" সমর্থিত ফাইল নয়। শুধুমাত্র ছবি বা PDF যোগ করো।`);
@@ -149,8 +155,12 @@ export async function prepareFileForUpload(file: File): Promise<PreparedUploadFi
   }
 
   const originalMime = getEffectiveMimeType(file) || "image/jpeg";
-  if (file.size > 450 * 1024) {
-    const compressed = await compressImageToBase64(file);
+  const maxDim = totalImageCount >= 6 ? 1500 : totalImageCount >= 3 ? 1750 : 2000;
+  const quality = totalImageCount >= 6 ? 0.78 : totalImageCount >= 3 ? 0.82 : 0.86;
+  const compressThreshold = totalImageCount > 1 ? 260 * 1024 : 450 * 1024;
+
+  if (file.size > compressThreshold) {
+    const compressed = await compressImageToBase64(file, maxDim, quality);
     if (compressed && compressed.base64Data.length < file.size * 1.35) {
       return {
         base64Data: compressed.base64Data,
@@ -172,8 +182,14 @@ export async function prepareFileForUpload(file: File): Promise<PreparedUploadFi
 
 /**
  * Splits prepared files into payload-safe batches for Netlify serverless requests.
+ * Keeps up to 10 images in a single combined request as long as total base64 stays <= 4.2 MB.
  */
 export function buildUploadBatches(items: PreparedUploadFile[]): PreparedUploadFile[][] {
+  const totalBytes = items.reduce((sum, item) => sum + item.base64Data.length, 0);
+  if (totalBytes <= 4.2 * 1024 * 1024 && items.length <= 10) {
+    return items.length > 0 ? [items] : [];
+  }
+
   const batches: PreparedUploadFile[][] = [];
   let current: PreparedUploadFile[] = [];
   let currentBytes = 0;

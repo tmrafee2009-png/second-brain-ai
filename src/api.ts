@@ -1,11 +1,14 @@
 import type {
   BootstrapData,
   ChatMessageItem,
+  ExamDifficulty,
   ExamItem,
   ExamQuestionItem,
   FlashcardItem,
   NoteItem,
+  PresentationMode,
   StudySettings,
+  VisualSpec,
 } from "./types";
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -126,6 +129,8 @@ export const api = {
     content: string;
     keyPoints?: string[];
     tags?: string[];
+    visuals?: VisualSpec[];
+    uncertainties?: string[];
     sourceType?: "text" | "image" | "pdf" | "mistake_review";
     isPinned?: boolean;
   }) =>
@@ -156,7 +161,34 @@ export const api = {
       content: string;
       keyPoints: string[];
       tags: string[];
+      uncertainties: string[];
+      visuals: VisualSpec[];
     }>("/api/notes/extract-files", payload, { onStatus }),
+
+  synthesizeNotes: (
+    payload: {
+      subjectName: string;
+      parts: Array<{
+        title: string;
+        chapter: string;
+        content: string;
+        keyPoints: string[];
+        tags: string[];
+        uncertainties: string[];
+        visuals: VisualSpec[];
+      }>;
+    },
+    onStatus?: (msg: string) => void
+  ) =>
+    consumeSSE<{
+      title: string;
+      chapter: string;
+      content: string;
+      keyPoints: string[];
+      tags: string[];
+      uncertainties: string[];
+      visuals: VisualSpec[];
+    }>("/api/notes/synthesize", payload, { onStatus }),
 
   extractNoteFromImage: (
     payload: { base64Data: string; mimeType: string; subjectName: string },
@@ -168,6 +200,8 @@ export const api = {
       content: string;
       keyPoints: string[];
       tags: string[];
+      uncertainties: string[];
+      visuals: VisualSpec[];
     }>("/api/notes/extract-image", payload, { onStatus }),
 
   polishNote: (
@@ -178,6 +212,7 @@ export const api = {
       polishedContent: string;
       keyPoints: string[];
       tags: string[];
+      visuals?: VisualSpec[];
     }>("/api/notes/polish", payload, { onStatus }),
 
   getExams: () => jsonFetch<ExamItem[]>("/api/exams"),
@@ -195,7 +230,8 @@ export const api = {
       examType: "mcq" | "cq" | "combined";
       mcqCount: number;
       cqCount: number;
-      difficulty: "board" | "admission" | "revision";
+      difficulty: ExamDifficulty;
+      presentationMode?: PresentationMode;
       language: "bn" | "en";
       durationMinutes?: number;
       customFocus?: string;

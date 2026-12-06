@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   Camera,
   ClipboardCheck,
@@ -16,7 +19,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { NoteItem, SubjectWithStats } from "../types";
+import type { NoteItem, SubjectWithStats, VisualSpec } from "../types";
 import { api } from "../api";
 import { formatShortDateBn, toBnDigits } from "../utils/format";
 import {
@@ -28,6 +31,7 @@ import {
   prepareFileForUpload,
 } from "../utils/fileUpload";
 import { RichText } from "./RichText";
+import { DiagramRenderer } from "./DiagramRenderer";
 
 interface QueuedUploadFile {
   id: string;
@@ -75,6 +79,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [formSourceType, setFormSourceType] = useState<
     "text" | "image" | "pdf" | "mistake_review"
   >("text");
+  const [formVisuals, setFormVisuals] = useState<VisualSpec[]>([]);
+  const [formUncertainties, setFormUncertainties] = useState<string[]>([]);
   const [queuedFiles, setQueuedFiles] = useState<QueuedUploadFile[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -160,6 +166,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
     setFormKeyPoints("");
     setFormTags("বোর্ড গুরুত্বপূর্ণ");
     setFormSourceType("text");
+    setFormVisuals([]);
+    setFormUncertainties([]);
     setErrorMsg(null);
     setAiStatus(null);
     setModalOpen(true);
@@ -175,6 +183,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
     setFormKeyPoints((note.keyPoints ?? []).join("\n"));
     setFormTags((note.tags ?? []).join(", "));
     setFormSourceType(note.sourceType);
+    setFormVisuals(note.visuals ?? []);
+    setFormUncertainties(note.uncertainties ?? []);
     setErrorMsg(null);
     setAiStatus(null);
     setModalOpen(true);
@@ -207,6 +217,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
           content: formContent.trim(),
           keyPoints,
           tags,
+          visuals: formVisuals,
+          uncertainties: formUncertainties,
         });
       } else {
         saved = await api.createNote({
@@ -216,6 +228,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
           content: formContent.trim(),
           keyPoints,
           tags,
+          visuals: formVisuals,
+          uncertainties: formUncertainties,
           sourceType: formSourceType,
         });
       }
@@ -289,14 +303,26 @@ export const VaultView: React.FC<VaultViewProps> = ({
     });
   }
 
+  function moveQueuedFile(index: number, delta: -1 | 1) {
+    setQueuedFiles((prev) => {
+      const nextIndex = index + delta;
+      if (nextIndex < 0 || nextIndex >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(nextIndex, 0, item);
+      return copy;
+    });
+  }
+
   async function handleScanQueuedFiles() {
     if (queuedFiles.length === 0) return;
     setErrorMsg(null);
     setAiStatus("ফাইলগুলো স্ক্যানের জন্য প্রস্তুত করা হচ্ছে...");
 
     try {
+      const totalImages = queuedFiles.filter((q) => q.kind === "image").length;
       const prepared = await Promise.all(
-        queuedFiles.map((q) => prepareFileForUpload(q.file))
+        queuedFiles.map((q) => prepareFileForUpload(q.file, totalImages))
       );
       const batches = buildUploadBatches(prepared);
       const sub = subjectMap.get(formSubjectId);
@@ -308,6 +334,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
         content: string;
         keyPoints: string[];
         tags: string[];
+        uncertainties: string[];
+        visuals: VisualSpec[];
       }> = [];
 
       for (let i = 0; i < batches.length; i += 1) {
@@ -317,7 +345,11 @@ export const VaultView: React.FC<VaultViewProps> = ({
             ? `ব্যাচ ${toBnDigits(i + 1)}/${toBnDigits(batches.length)}: `
             : "";
 
-        setAiStatus(`${prefix}AI ফাইল বিশ্লেষণ করছে...`);
+        setAiStatus(
+          batches.length === 1 && queuedFiles.length > 1
+            ? `${toBnDigits(queuedFiles.length)}টি ফাইল একসাথে বিশ্লেষণ করা হচ্ছে...`
+            : `${prefix}AI ফাইল বিশ্লেষণ করছে...`
+        );
         const res = await api.extractNoteFromFiles(
           {
             files: batch.map((f) => ({
@@ -332,49 +364,63 @@ export const VaultView: React.FC<VaultViewProps> = ({
         extractedParts.push(res);
       }
 
-      const firstWithTitle = extractedParts.find((p) => p.title?.trim());
-      const firstWithChapter = extractedParts.find((p) => p.chapter?.trim());
-      const combinedNewContent = extractedParts
-        .map((p) => p.content?.trim())
-        .filter(Boolean)
-        .join("\n\n---\n\n");
+      const unified =
+        extractedParts.length > 1
+          ? await api.synthesizeNotes(
+              { subjectName, parts: extractedParts },
+              (msg) => setAiStatus(msg)
+            )
+          : extractedParts[0];
 
-      if (!formTitle.trim() && firstWithTitle) {
-        setFormTitle(firstWithTitle.title.trim());
-      }
-      if (!formChapter.trim() && firstWithChapter) {
-        setFormChapter(firstWithChapter.chapter.trim());
-      }
-      if (combinedNewContent) {
-        setFormContent((prev) =>
-          prev.trim() ? `${prev.trim()}\n\n---\n\n${combinedNewContent}` : combinedNewContent
+      if (unified) {
+        if (!formTitle.trim() && unified.title?.trim()) {
+          setFormTitle(unified.title.trim());
+        }
+        if (!formChapter.trim() && unified.chapter?.trim()) {
+          setFormChapter(unified.chapter.trim());
+        }
+        if (unified.content?.trim()) {
+          setFormContent((prev) =>
+            prev.trim()
+              ? `${prev.trim()}\n\n---\n\n${unified.content.trim()}`
+              : unified.content.trim()
+          );
+        }
+
+        const mergedKeyPoints = Array.from(
+          new Set([
+            ...formKeyPoints
+              .split("\n")
+              .map((s) => s.trim())
+              .filter(Boolean),
+            ...(unified.keyPoints ?? []).map((s) => s.trim()).filter(Boolean),
+          ])
         );
-      }
+        if (mergedKeyPoints.length > 0) {
+          setFormKeyPoints(mergedKeyPoints.join("\n"));
+        }
 
-      const mergedKeyPoints = Array.from(
-        new Set([
-          ...formKeyPoints
-            .split("\n")
-            .map((s) => s.trim())
-            .filter(Boolean),
-          ...extractedParts.flatMap((p) => p.keyPoints ?? []).map((s) => s.trim()).filter(Boolean),
-        ])
-      );
-      if (mergedKeyPoints.length > 0) {
-        setFormKeyPoints(mergedKeyPoints.join("\n"));
-      }
+        const mergedTags = Array.from(
+          new Set([
+            ...formTags
+              .split(/[,،]+/)
+              .map((s) => s.trim())
+              .filter(Boolean),
+            ...(unified.tags ?? []).map((s) => s.trim()).filter(Boolean),
+          ])
+        );
+        if (mergedTags.length > 0) {
+          setFormTags(mergedTags.join(", "));
+        }
 
-      const mergedTags = Array.from(
-        new Set([
-          ...formTags
-            .split(/[,،]+/)
-            .map((s) => s.trim())
-            .filter(Boolean),
-          ...extractedParts.flatMap((p) => p.tags ?? []).map((s) => s.trim()).filter(Boolean),
-        ])
-      );
-      if (mergedTags.length > 0) {
-        setFormTags(mergedTags.join(", "));
+        if (unified.uncertainties?.length) {
+          setFormUncertainties((prev) =>
+            Array.from(new Set([...prev, ...unified.uncertainties]))
+          );
+        }
+        if (unified.visuals?.length) {
+          setFormVisuals((prev) => [...prev, ...unified.visuals].slice(0, 3));
+        }
       }
 
       const hasPdf = queuedFiles.some((q) => q.kind === "pdf");
@@ -411,6 +457,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
       if (res.polishedContent) setFormContent(res.polishedContent);
       if (res.keyPoints?.length) setFormKeyPoints(res.keyPoints.join("\n"));
       if (res.tags?.length) setFormTags(res.tags.join(", "));
+      if (res.visuals?.length && formVisuals.length === 0) {
+        setFormVisuals(res.visuals.slice(0, 2));
+      }
       setAiStatus(null);
     } catch (err) {
       setAiStatus(null);
@@ -721,6 +770,30 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 </div>
               )}
 
+              {/* Explicit Uncertainties from Image/Handwriting OCR */}
+              {(activeNote.uncertainties ?? []).length > 0 && (
+                <div className="mt-5 rounded-xl bg-[#F6EEDC] border border-[#B07A22]/35 p-4">
+                  <div className="flex items-center gap-2 text-[12px] font-semibold text-[#7D5512] mb-1.5">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>অস্পষ্ট / নিশ্চিতকরণ প্রয়োজন এমন অংশ</span>
+                  </div>
+                  <ul className="space-y-1 text-[13px] text-[#5C3D0C]">
+                    {(activeNote.uncertainties ?? []).map((u, idx) => (
+                      <li key={idx}>• {u}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Educational Visuals & Diagrams */}
+              {(activeNote.visuals ?? []).length > 0 && (
+                <div className="mt-5 space-y-3">
+                  {(activeNote.visuals ?? []).map((vis, idx) => (
+                    <DiagramRenderer key={idx} spec={vis} />
+                  ))}
+                </div>
+              )}
+
               {/* Full Note Content */}
               <div className="mt-5 text-[15px] text-[#282621]">
                 <RichText text={activeNote.content} />
@@ -841,11 +914,14 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 ) : (
                   <div className="space-y-2.5 pt-1 border-t border-[#14533C]/15">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {queuedFiles.map((item) => (
+                      {queuedFiles.map((item, idx) => (
                         <div
                           key={item.id}
-                          className="flex items-center gap-2.5 p-2 rounded-lg bg-[#FCF9F2] border border-[#DCD4C4]"
+                          className="flex items-center gap-2 p-2 rounded-lg bg-[#FCF9F2] border border-[#DCD4C4]"
                         >
+                          <span className="h-6 w-6 rounded-md bg-[#E6F0EB] text-[#14533C] font-mono-tech text-[11px] font-bold flex items-center justify-center shrink-0">
+                            {toBnDigits(idx + 1)}
+                          </span>
                           {item.kind === "image" && item.previewUrl ? (
                             <img
                               src={item.previewUrl}
@@ -862,19 +938,43 @@ export const VaultView: React.FC<VaultViewProps> = ({
                               {item.file.name}
                             </div>
                             <div className="text-[11px] text-[#6D675C]">
-                              {item.kind === "pdf" ? "PDF ডকুমেন্ট" : "ছবি"} ·{" "}
+                              পৃষ্ঠা {toBnDigits(idx + 1)} · {item.kind === "pdf" ? "PDF" : "ছবি"} ·{" "}
                               {formatFileSizeBn(item.file.size)}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            disabled={Boolean(aiStatus)}
-                            onClick={() => removeQueuedFile(item.id)}
-                            title="সরিয়ে ফেলো"
-                            className="p-1 rounded-md text-[#6D675C] hover:text-[#9C3522] hover:bg-[#F8E9E6] disabled:opacity-40 cursor-pointer"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            {queuedFiles.length > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(aiStatus) || idx === 0}
+                                  onClick={() => moveQueuedFile(idx, -1)}
+                                  title="আগে নাও"
+                                  className="p-1 rounded text-[#6D675C] hover:bg-[#EFEAE0] disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(aiStatus) || idx === queuedFiles.length - 1}
+                                  onClick={() => moveQueuedFile(idx, 1)}
+                                  title="পরে নাও"
+                                  className="p-1 rounded text-[#6D675C] hover:bg-[#EFEAE0] disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              disabled={Boolean(aiStatus)}
+                              onClick={() => removeQueuedFile(item.id)}
+                              title="সরিয়ে ফেলো"
+                              className="p-1 rounded-md text-[#6D675C] hover:text-[#9C3522] hover:bg-[#F8E9E6] disabled:opacity-40 cursor-pointer"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1000,6 +1100,52 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   />
                 </div>
               </div>
+
+              {formUncertainties.length > 0 && (
+                <div className="rounded-xl bg-[#F6EEDC] border border-[#B07A22]/35 px-4 py-3 text-[12.5px] text-[#7D5512] space-y-1">
+                  <div className="flex items-center justify-between gap-2 font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <AlertTriangle className="h-4 w-4" />
+                      অস্পষ্ট অংশ শনাক্ত হয়েছে (অনুগ্রহ করে মিলিয়ে নাও)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFormUncertainties([])}
+                      className="text-[11px] underline cursor-pointer"
+                    >
+                      ঠিক করেছি / মুছো
+                    </button>
+                  </div>
+                  <ul className="space-y-0.5 pl-1">
+                    {formUncertainties.map((u, idx) => (
+                      <li key={idx}>• {u}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {formVisuals.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="text-[12px] font-semibold text-[#545047]">
+                    সংযুক্ত শিক্ষামূলক ডায়াগ্রাম ও চিত্র ({toBnDigits(formVisuals.length)}টি)
+                  </div>
+                  {formVisuals.map((vis, idx) => (
+                    <div key={idx} className="relative">
+                      <DiagramRenderer spec={vis} />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormVisuals((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        title="এই ডায়াগ্রামটি সরাও"
+                        className="absolute top-2.5 right-2.5 px-2 py-1 rounded-md bg-[#FCF9F2]/90 border border-[#DCD4C4] text-[11px] font-medium text-[#9C3522] hover:bg-[#F8E9E6] cursor-pointer"
+                      >
+                        সরাও
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="pt-3 border-t border-[#ECE6D9] flex items-center justify-end gap-3">
                 <button

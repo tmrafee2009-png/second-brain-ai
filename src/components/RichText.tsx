@@ -1,4 +1,5 @@
 import React from "react";
+import { AlertTriangle } from "lucide-react";
 
 interface RichTextProps {
   text: string;
@@ -50,50 +51,137 @@ function renderInline(
   });
 }
 
+function isTableRow(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.includes("|");
+}
+
+function isTableSeparator(line: string): boolean {
+  const cells = line
+    .trim()
+    .slice(1, -1)
+    .split("|")
+    .map((c) => c.trim());
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function parseTableCells(line: string): string[] {
+  return line
+    .trim()
+    .slice(1, -1)
+    .split("|")
+    .map((c) => c.trim());
+}
+
 export const RichText: React.FC<RichTextProps> = ({
   text,
   className = "",
   onCitationClick,
 }) => {
   const lines = text.split("\n");
+  const blocks: React.ReactNode[] = [];
 
-  return (
-    <div className={`space-y-1.5 leading-relaxed ${className}`}>
-      {lines.map((rawLine, idx) => {
-        const line = rawLine.trimEnd();
-        if (!line.trim()) {
-          return <div key={idx} className="h-1.5" />;
-        }
-        if (line.startsWith("### ")) {
-          return (
-            <h4 key={idx} className="font-semibold text-[15px] text-[#14533C] pt-1.5">
-              {renderInline(line.slice(4), onCitationClick)}
-            </h4>
-          );
-        }
-        if (line.startsWith("## ")) {
-          return (
-            <h3 key={idx} className="font-bold text-base text-[#1C1B18] pt-2">
-              {renderInline(line.slice(3), onCitationClick)}
-            </h3>
-          );
-        }
-        if (/^[-•*]\s+/.test(line)) {
-          return (
-            <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#14533C] shrink-0" />
-              <span className="flex-1">
-                {renderInline(line.replace(/^[-•*]\s+/, ""), onCitationClick)}
-              </span>
-            </div>
-          );
-        }
-        return (
-          <p key={idx} className="whitespace-pre-wrap">
-            {renderInline(line, onCitationClick)}
-          </p>
-        );
-      })}
-    </div>
-  );
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx].trimEnd();
+
+    // Markdown table block detection
+    if (
+      isTableRow(line) &&
+      idx + 1 < lines.length &&
+      isTableSeparator(lines[idx + 1])
+    ) {
+      const headers = parseTableCells(line);
+      const rows: string[][] = [];
+      idx += 2;
+      while (idx < lines.length && isTableRow(lines[idx])) {
+        rows.push(parseTableCells(lines[idx]));
+        idx += 1;
+      }
+      idx -= 1;
+
+      blocks.push(
+        <div
+          key={`tbl-${idx}`}
+          className="my-2.5 overflow-x-auto rounded-xl border border-[#DCD4C4] bg-[#FCF9F2]"
+        >
+          <table className="w-full text-left border-collapse text-[13.5px]">
+            <thead>
+              <tr className="bg-[#EFEAE0] border-b border-[#DCD4C4]">
+                {headers.map((h, hIdx) => (
+                  <th key={hIdx} className="px-3 py-2 font-semibold text-[#1C1B18]">
+                    {renderInline(h, onCitationClick)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, rIdx) => (
+                <tr key={rIdx} className="border-b border-[#ECE6D9] last:border-none">
+                  {r.map((cell, cIdx) => (
+                    <td key={cIdx} className="px-3 py-2 text-[#282621]">
+                      {renderInline(cell, onCitationClick)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    if (!line.trim()) {
+      blocks.push(<div key={idx} className="h-1.5" />);
+      continue;
+    }
+
+    if (line.includes("⚠️ [অস্পষ্ট অংশ")) {
+      blocks.push(
+        <div
+          key={idx}
+          className="my-1.5 rounded-lg bg-[#F6EEDC] border border-[#B07A22]/35 px-3 py-2 text-[13px] text-[#7D5512] flex items-start gap-2"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{renderInline(line.replace("⚠️", "").trim(), onCitationClick)}</span>
+        </div>
+      );
+      continue;
+    }
+
+    if (line.startsWith("### ")) {
+      blocks.push(
+        <h4 key={idx} className="font-semibold text-[15px] text-[#14533C] pt-1.5">
+          {renderInline(line.slice(4), onCitationClick)}
+        </h4>
+      );
+      continue;
+    }
+    if (line.startsWith("## ")) {
+      blocks.push(
+        <h3 key={idx} className="font-bold text-base text-[#1C1B18] pt-2">
+          {renderInline(line.slice(3), onCitationClick)}
+        </h3>
+      );
+      continue;
+    }
+    if (/^[-•*]\s+/.test(line)) {
+      blocks.push(
+        <div key={idx} className="flex items-start gap-2 pl-1">
+          <span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#14533C] shrink-0" />
+          <span className="flex-1">
+            {renderInline(line.replace(/^[-•*]\s+/, ""), onCitationClick)}
+          </span>
+        </div>
+      );
+      continue;
+    }
+    blocks.push(
+      <p key={idx} className="whitespace-pre-wrap">
+        {renderInline(line, onCitationClick)}
+      </p>
+    );
+  }
+
+  return <div className={`space-y-1.5 leading-relaxed ${className}`}>{blocks}</div>;
 };
