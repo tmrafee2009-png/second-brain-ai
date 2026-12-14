@@ -31,6 +31,7 @@ import {
   prepareFileForUpload,
 } from "../utils/fileUpload";
 import { RichText } from "./RichText";
+import { MathText } from "./MathText";
 import { DiagramRenderer } from "./DiagramRenderer";
 
 interface QueuedUploadFile {
@@ -763,7 +764,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                         className="flex items-start gap-2 text-[14px] text-[#1C1B18]"
                       >
                         <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#14533C] shrink-0" />
-                        <span>{kp}</span>
+                        <MathText text={kp} />
                       </li>
                     ))}
                   </ul>
@@ -779,7 +780,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   </div>
                   <ul className="space-y-1 text-[13px] text-[#5C3D0C]">
                     {(activeNote.uncertainties ?? []).map((u, idx) => (
-                      <li key={idx}>• {u}</li>
+                      <li key={idx}>
+                        • <MathText text={u} />
+                      </li>
                     ))}
                   </ul>
                 </div>

@@ -14,6 +14,7 @@ import {
 import type { FlashcardItem, SubjectWithStats } from "../types";
 import { api } from "../api";
 import { toBnDigits } from "../utils/format";
+import { MathText } from "./MathText";
 
 interface FlashcardsViewProps {
   subjects: SubjectWithStats[];
@@ -269,7 +270,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                     প্রশ্ন · উত্তর দেখতে ক্লিক করো
                   </div>
                   <h2 className="font-bangla-serif text-xl sm:text-2xl font-bold text-[#1C1B18] leading-relaxed">
-                    {currentCard.front}
+                    <MathText text={currentCard.front} />
                   </h2>
                 </>
               ) : (
@@ -278,7 +279,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                     আদর্শ উত্তর
                   </div>
                   <p className="text-[16px] sm:text-[18px] text-[#1C1B18] leading-relaxed whitespace-pre-wrap">
-                    {currentCard.back}
+                    <MathText text={currentCard.back} />
                   </p>
                 </>
               )}

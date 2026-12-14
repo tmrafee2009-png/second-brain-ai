@@ -1,5 +1,6 @@
 import React from "react";
 import { ArrowDown, ArrowRight, AlertTriangle } from "lucide-react";
+import { MathText } from "./MathText";
 import type {
   FlowchartVisualSpec,
   GeometryVisualSpec,
@@ -478,9 +479,13 @@ const FlowchartView: React.FC<{ spec: FlowchartVisualSpec }> = ({ spec }) => {
         return (
           <React.Fragment key={node.id}>
             <div className={`rounded-xl border px-3.5 py-2.5 text-center sm:min-w-[120px] ${toneCls}`}>
-              <div className="text-[13px] font-semibold leading-snug">{node.label}</div>
+              <div className="text-[13px] font-semibold leading-snug">
+                <MathText text={node.label} inlineOnly />
+              </div>
               {node.sublabel && (
-                <div className="text-[11px] opacity-85 mt-0.5 leading-snug">{node.sublabel}</div>
+                <div className="text-[11px] opacity-85 mt-0.5 leading-snug">
+                  <MathText text={node.sublabel} inlineOnly />
+                </div>
               )}
             </div>
             {nextNode && (
@@ -495,7 +500,7 @@ const FlowchartView: React.FC<{ spec: FlowchartVisualSpec }> = ({ spec }) => {
                 )}
                 {edgeLabel && (
                   <span className="text-[11px] font-medium bg-[#EFEAE0] px-1.5 py-0.5 rounded">
-                    {edgeLabel}
+                    <MathText text={edgeLabel} inlineOnly />
                   </span>
                 )}
               </div>
@@ -514,7 +519,7 @@ const TableView: React.FC<{ spec: TableVisualSpec }> = ({ spec }) => (
         <tr className="bg-[#EFEAE0] border-b border-[#DCD4C4]">
           {spec.headers.map((h, i) => (
             <th key={i} className="px-3 py-2 font-semibold text-[#1C1B18] whitespace-nowrap">
-              {h}
+              <MathText text={h} inlineOnly />
             </th>
           ))}
         </tr>
@@ -524,7 +529,7 @@ const TableView: React.FC<{ spec: TableVisualSpec }> = ({ spec }) => (
           <tr key={rIdx} className="border-b border-[#ECE6D9] last:border-none">
             {row.map((cell, cIdx) => (
               <td key={cIdx} className="px-3 py-2 text-[#282621]">
-                {cell}
+                <MathText text={cell} inlineOnly />
               </td>
             ))}
           </tr>
@@ -593,7 +598,7 @@ export const DiagramRenderer: React.FC<{
       >
         {spec.title && (
           <figcaption className="text-[12.5px] font-semibold text-[#14533C]">
-            {spec.title}
+            <MathText text={spec.title} inlineOnly />
           </figcaption>
         )}
 
@@ -605,7 +610,7 @@ export const DiagramRenderer: React.FC<{
 
         {spec.caption && (
           <div className="text-[11.5px] text-[#545047] leading-relaxed">
-            {spec.caption}
+            <MathText text={spec.caption} inlineOnly />
           </div>
         )}
       </figure>

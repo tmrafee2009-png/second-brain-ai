@@ -1,5 +1,10 @@
 import React from "react";
 import { AlertTriangle } from "lucide-react";
+import {
+  normalizeEscapedLatex,
+  tokenizeMathAndText,
+} from "../utils/mathParser";
+import { MathFormula } from "./MathText";
 
 interface RichTextProps {
   text: string;
@@ -7,18 +12,19 @@ interface RichTextProps {
   onCitationClick?: (noteId: number) => void;
 }
 
-function renderInline(
-  line: string,
+function renderMarkdownPlainSegment(
+  segment: string,
+  keyPrefix: string,
   onCitationClick?: (noteId: number) => void
 ): React.ReactNode[] {
   // Split by **bold**, `code`, and [নোট #12]
   const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`|\[নোট\s*#\d+\])/g;
-  const parts = line.split(tokenRegex);
+  const parts = segment.split(tokenRegex);
 
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**")) {
       return (
-        <strong key={idx} className="font-semibold text-[#1C1B18]">
+        <strong key={`${keyPrefix}-${idx}`} className="font-semibold text-[#1C1B18]">
           {part.slice(2, -2)}
         </strong>
       );
@@ -26,7 +32,7 @@ function renderInline(
     if (part.startsWith("`") && part.endsWith("`")) {
       return (
         <code
-          key={idx}
+          key={`${keyPrefix}-${idx}`}
           className="font-mono-tech text-[0.88em] px-1.5 py-0.5 rounded bg-[#ECE6D9] text-[#14533C]"
         >
           {part.slice(1, -1)}
@@ -38,7 +44,7 @@ function renderInline(
       const noteId = Number(citeMatch[1]);
       return (
         <button
-          key={idx}
+          key={`${keyPrefix}-${idx}`}
           type="button"
           onClick={() => onCitationClick?.(noteId)}
           className="inline-flex items-center mx-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium bg-[#E6F0EB] text-[#14533C] border border-[#14533C]/20 hover:bg-[#14533C] hover:text-[#FCF9F2] transition-colors cursor-pointer"
@@ -47,8 +53,66 @@ function renderInline(
         </button>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    return <React.Fragment key={`${keyPrefix}-${idx}`}>{part}</React.Fragment>;
   });
+}
+
+function renderInline(
+  line: string,
+  onCitationClick?: (noteId: number) => void
+): React.ReactNode[] {
+  // Tokenize math FIRST so LaTeX syntax (*, _, ^, etc.) is never mangled by Markdown
+  const segments = tokenizeMathAndText(line);
+  return segments.flatMap((seg, idx) => {
+    if (seg.type === "math") {
+      return (
+        <MathFormula
+          key={`m-${idx}`}
+          tex={seg.value}
+          displayMode={seg.displayMode}
+        />
+      );
+    }
+    return renderMarkdownPlainSegment(seg.value, `t-${idx}`, onCitationClick);
+  });
+}
+
+/**
+ * Extracts multi-line display math blocks ($$...$$, \[...\], and matrix/aligned environments)
+ * before splitting text into lines so multi-line matrices are never torn apart.
+ */
+function extractMultilineMathBlocks(rawText: string): {
+  processed: string;
+  blocks: string[];
+} {
+  const normalized = normalizeEscapedLatex(rawText);
+  const blocks: string[] = [];
+
+  const replaceWithPlaceholder = (tex: string) => {
+    const idx = blocks.length;
+    blocks.push(tex.trim());
+    return `\n@@KATEX_BLOCK_${idx}@@\n`;
+  };
+
+  let out = normalized.replace(/\$\$([\s\S]*?)\$\$/g, (full, inner: string) => {
+    if (!inner.includes("\n") && full.length < 160) return full;
+    return replaceWithPlaceholder(inner);
+  });
+
+  out = out.replace(/\\\[([\s\S]*?)\\\]/g, (full, inner: string) => {
+    if (!inner.includes("\n") && full.length < 160) return full;
+    return replaceWithPlaceholder(inner);
+  });
+
+  out = out.replace(
+    /\\begin\{(pmatrix|bmatrix|vmatrix|matrix|aligned|align\*?|cases|gather\*?)\}([\s\S]*?)\\end\{\1\}/g,
+    (full) => {
+      if (!full.includes("\n")) return full;
+      return replaceWithPlaceholder(full);
+    }
+  );
+
+  return { processed: out, blocks };
 }
 
 function isTableRow(line: string): boolean {
@@ -78,11 +142,23 @@ export const RichText: React.FC<RichTextProps> = ({
   className = "",
   onCitationClick,
 }) => {
-  const lines = text.split("\n");
+  const { processed, blocks: mathBlocks } = extractMultilineMathBlocks(text);
+  const lines = processed.split("\n");
   const blocks: React.ReactNode[] = [];
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx].trimEnd();
+
+    const blockMatch = line.trim().match(/^@@KATEX_BLOCK_(\d+)@@$/);
+    if (blockMatch) {
+      const tex = mathBlocks[Number(blockMatch[1])];
+      if (tex) {
+        blocks.push(
+          <MathFormula key={`kblk-${idx}`} tex={tex} displayMode={true} />
+        );
+      }
+      continue;
+    }
 
     // Markdown table block detection
     if (

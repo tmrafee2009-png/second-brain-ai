@@ -38,6 +38,24 @@
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+/* KaTeX mathematical formula responsiveness & warm theme alignment */
+.katex {
+  font-size: 1.03em;
+  line-height: 1.35;
+}
+
+.katex-display {
+  margin: 0.35rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding: 0.2rem 0;
+}
+
+.katex-inline-wrap .katex {
+  white-space: normal;
+}
+
 /* Subtle dot-grid paper surface */
 .paper-grid {
   background-image: radial-gradient(rgba(28, 27, 24, 0.08) 1px, transparent 1px);

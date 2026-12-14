@@ -36,6 +36,7 @@ import {
   toBnDigits,
 } from "../utils/format";
 import { RichText } from "./RichText";
+import { MathText } from "./MathText";
 import { DiagramRenderer } from "./DiagramRenderer";
 
 const FORMAT_LABELS_BN: Record<PresentationFormat, string> = {
@@ -719,7 +720,11 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                           >
                             {labels[idx]}
                           </span>
-                          <span className="text-[14px] leading-snug">{opt}</span>
+                          <MathText
+                            text={opt}
+                            inlineOnly
+                            className="text-[14px] leading-snug min-w-0"
+                          />
                         </button>
                       );
                     })}
@@ -731,7 +736,7 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                       {q.explanationDetails?.formulaUsed && (
                         <div className="rounded-lg bg-[#FCF9F2] border border-[#DCD4C4] px-3 py-1.5 text-[12.5px]">
                           <span className="font-semibold text-[#14533C]">প্রয়োজনীয় সূত্র/নীতি: </span>
-                          <span className="font-mono-tech">{q.explanationDetails.formulaUsed}</span>
+                          <MathText text={q.explanationDetails.formulaUsed} className="text-[13px]" />
                         </div>
                       )}
 
@@ -753,7 +758,7 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                             <span className="font-semibold text-[#14533C]">
                               কেন এটি সঠিক:{" "}
                             </span>
-                            <span>{q.explanationDetails.whyCorrect}</span>
+                            <MathText text={q.explanationDetails.whyCorrect} />
                           </div>
                         )}
 
@@ -769,7 +774,7 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                                   <span className="font-semibold text-[#9C3522]">
                                     ({labels[d.optionIndex] ?? d.optionIndex})
                                   </span>{" "}
-                                  {d.reason}
+                                  <MathText text={d.reason} inlineOnly />
                                 </li>
                               ))}
                             </ul>
@@ -779,7 +784,7 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                       {q.explanationDetails?.commonMistake && (
                         <div className="rounded-lg bg-[#F6EEDC]/80 border border-[#B07A22]/25 px-3 py-2 text-[12.5px] text-[#7D5512]">
                           <strong>সাধারণ ভুল সতর্কতা:</strong>{" "}
-                          {q.explanationDetails.commonMistake}
+                          <MathText text={q.explanationDetails.commonMistake} inlineOnly />
                         </div>
                       )}
 
@@ -860,7 +865,7 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
                               {part.label}
                             </span>
                             <p className="text-[15px] font-medium text-[#1C1B18] leading-snug">
-                              {part.question}
+                              <MathText text={part.question} />
                             </p>
                           </div>
                           <span className="shrink-0 font-mono-tech text-[12px] px-2 py-0.5 rounded bg-[#EFEAE0] text-[#545047]">
@@ -899,7 +904,8 @@ export const ExamStudioView: React.FC<ExamStudioViewProps> = ({
 
                             {partScore?.feedback && (
                               <div className="rounded-lg bg-[#F8E9E6]/65 border border-[#B8432E]/20 px-3 py-2 text-[13px] text-[#7D2B1B]">
-                                <strong>পরীক্ষকের মন্তব্য:</strong> {partScore.feedback}
+                                <strong>পরীক্ষকের মন্তব্য:</strong>{" "}
+                                <MathText text={partScore.feedback} inlineOnly />
                               </div>
                             )}
 

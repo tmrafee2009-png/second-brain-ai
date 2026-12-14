@@ -15,6 +15,7 @@
     "@netlify/server": "latest",
     "drizzle-orm": "beta",
     "hono": "^4.10.0",
+    "katex": "^0.19.1",
     "lucide-react": "^0.548.0",
     "postgres": "^3.4.11",
     "react": "^19.2.0",
